@@ -54,7 +54,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":9,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":10,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -1131,3 +1131,34 @@ jobs:
             test -f "$file" && test ! -s "$file"
           done
           echo 'CHIMERA_COMPAT_OBSERVATION={"case":"files-container","value":true}'
+
+  masking:
+    if: ${{ ! inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    outputs:
+      encoded: ${{ steps.emit.outputs.encoded }}
+      public: public-value
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fixture_sha }}
+      - name: Emit supported mask forms
+        id: emit
+        run: python3 tests/compatibility/masking_probe.py
+
+  masking-results:
+    if: ${{ ! inputs.cancellation_only }}
+    needs: masking
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    steps:
+      - name: Verify masked output handoff
+        env:
+          ENCODED: ${{ needs.masking.outputs.encoded }}
+          PUBLIC: ${{ needs.masking.outputs.public }}
+        run: |
+          python3 - <<'PYCODE'
+          import os,json
+          assert os.environ['ENCODED'] == ''
+          assert os.environ['PUBLIC'] == 'public-value'
+          print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'mask-output-handoff','value':True}))
+          PYCODE

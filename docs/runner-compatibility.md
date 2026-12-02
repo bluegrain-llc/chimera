@@ -153,6 +153,20 @@ context boundaries.
 Local Rust integration tests cover scripts, Node actions, Docker actions, and
 composite scripts inside a job container, with Docker cases gated in hosted CI.
 
+Suite version 10 checks 17 independently specified synthetic secret forms, a
+secret-bearing declared output, downstream `needs`, and masked annotations. The
+Rust masker applies all eleven upstream value encoders independently, merges
+adjacent and overlapping UTF-16 ranges, and accepts server regex hints. The
+shared regex engine keeps problem matchers' ECMAScript mode separate from the
+standard .NET dialect used by secret hints, including culture-sensitive casing.
+Native fixtures cover 66 masking cases, all 30 BMP Unicode categories, and 25
+summary processing cases, including encoded and regex masks. Integration tests
+capture live log frames, persisted logs, summary bytes, completion annotations,
+and output filtering. Daemon text and JSON diagnostics combine active job masks
+before replacement; invalid regex execution suppresses the affected publication.
+The optional native probe calls the pinned HostContext, Worker and add-mask
+handler directly. No C# implementation is used by the runner.
+
 The C# reference probes are test-only helpers under
 `tests/compatibility/native-matchers/`. The optional fixture verification tool
 loads the pinned official runner assembly; production builds and normal CI use
@@ -168,7 +182,8 @@ GitHub owns matrix expansion and reusable-workflow scheduling.
 
 An equal comparison proves equality only for the captured observations. The
 following remain explicit validation gaps, tracked by the backlog and not
-silently counted as passed: rendered summaries; complete problem-matcher behavior and encoded/regex masks;
+silently counted as passed: rendered summaries beyond the manually verified summary fixtures; additional
+problem-matcher configurations and server-generated regex hint patterns;
 all Docker options and image health/pull/shell combinations; cache backends and
 service versions; external cancellation and signal timing; ownership renewal
 faults; runner-group/removal/ephemeral/JIT lifecycle; job/container hooks; and

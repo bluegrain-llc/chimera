@@ -17,6 +17,8 @@ import time
 import uuid
 import zipfile
 
+from runner_compat_masking import MARKER as MASKING_MARKER, MASK_CASES, OBSERVATIONS as MASK_OBSERVATIONS
+
 WORKFLOW = "runner-compatibility.yml"
 OFFICIAL_VERSION = "2.338.2"
 OFFICIAL_COMMIT = "d1eb12d4b115c301201de27d667284e1a80f2ab5"
@@ -92,6 +94,8 @@ REQUIRED_BY_VERSION[8] = REQUIRED_BY_VERSION[7] | {
 
 from runner_compat_files import OBSERVATIONS as FILE_OBSERVATIONS
 REQUIRED_BY_VERSION[9] = REQUIRED_BY_VERSION[8] | FILE_OBSERVATIONS
+
+REQUIRED_BY_VERSION[10] = REQUIRED_BY_VERSION[9] | MASK_OBSERVATIONS
 
 
 def collect_deployments(repo, commit, engine, comparison_id, output):
@@ -172,14 +176,19 @@ def read_observations(log_archive):
                 # A script echo in the setup log is not an observation. Fixtures
                 # print this marker as a complete line, after the log timestamp.
                 line = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", line)
-                if not line.startswith(MARKER):
+                if line.startswith(MASKING_MARKER):
+                    key, separator, value = line[len(MASKING_MARKER):].partition("=")
+                    if not separator or key not in MASK_CASES:
+                        raise CompatibilityError(f"Malformed masking observation in {name}")
+                elif line.startswith(MARKER):
+                    try:
+                        record = json.loads(line[len(MARKER):])
+                        key = record["case"]
+                        value = record["value"]
+                    except (ValueError, KeyError, TypeError) as error:
+                        raise CompatibilityError(f"Malformed observation in {name}") from error
+                else:
                     continue
-                try:
-                    record = json.loads(line[len(MARKER):])
-                    key = record["case"]
-                    value = record["value"]
-                except (ValueError, KeyError, TypeError) as error:
-                    raise CompatibilityError(f"Malformed observation in {name}") from error
                 if not isinstance(key, str) or not key:
                     raise CompatibilityError(f"Invalid observation identity in {name}")
                 # GitHub log archives may include the same line in a combined
@@ -352,6 +361,13 @@ def compare(official, chimera, output):
             validate(expected)
             validate(actual)
         except FileValidationError as error:
+            raise CompatibilityError(str(error)) from error
+    if expected["observations"]["suite"].get("version", 1) >= 10:
+        from runner_compat_masking import MaskValidationError, validate
+        try:
+            validate(expected)
+            validate(actual)
+        except MaskValidationError as error:
             raise CompatibilityError(str(error)) from error
     keys = ["conclusion", "jobs", "observations"]
     if expected["observations"]["suite"].get("version", 1) >= 6:
