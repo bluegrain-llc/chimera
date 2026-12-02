@@ -12,6 +12,30 @@ struct BlobSpy {
     metadata_calls: Arc<AtomicUsize>,
 }
 
+#[tokio::test]
+async fn job_output_failure_is_logged_before_the_job_blob_is_sealed() {
+    let mut env = TestEnv::setup().await;
+    let job = spy_on_blob(&env.mock_server, "Job").await;
+    let mut manifest = manifest_with_results_endpoint(vec![], &env.mock_server.uri());
+    manifest.context_data = serde_json::json!({"secrets": {"MASKED": "sensitive_function"}});
+    manifest.job_outputs = Some(serde_json::json!({
+        "invalid": "${{ sensitive_function() }}"
+    }));
+    env.configure_from_manifest(&manifest);
+
+    let (conclusion, outputs) = env.run(&manifest).await.unwrap();
+    assert_eq!(conclusion, chimera::job::client::JobConclusion::Failed);
+    assert!(outputs.is_empty());
+    tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+    let log = job.content.lock().await;
+    assert!(
+        log.contains("##[error]Fail to evaluate job outputs"),
+        "{log}"
+    );
+    assert!(!log.contains("sensitive_function"), "{log}");
+    assert_eq!(job.metadata_calls.load(Ordering::SeqCst), 1);
+}
+
 /// Mount the Results endpoints for one blob kind, recording what is written to it.
 /// Step and job blobs get separate paths so the two can be told apart.
 async fn spy_on_blob(server: &MockServer, kind: &str) -> BlobSpy {

@@ -9,6 +9,7 @@ pub mod logs;
 pub mod manifest;
 pub mod masker;
 pub mod output;
+mod outputs;
 pub mod schema;
 pub mod shell;
 pub mod timeline;

@@ -2,6 +2,22 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn preserves_job_output_tokens_for_finalization() {
+    let outputs = json!({
+        "type": 2,
+        "map": [
+            {"Key": {"type": 0, "lit": "release"},
+             "Value": {"type": 3, "expr": "steps.build.outputs.version"}},
+            {"Key": {"type": 0, "lit": "literal"},
+             "Value": {"type": 0, "lit": "${{ not_an_expression }}"}}
+        ]
+    });
+    let normalized = normalize_manifest(&json!({"jobOutputs": outputs}));
+    let manifest: crate::job::schema::JobManifest = serde_json::from_value(normalized).unwrap();
+    assert_eq!(manifest.job_outputs, Some(outputs));
+}
+
+#[test]
 fn normalize_basic_manifest() {
     let raw = json!({
         "plan": {

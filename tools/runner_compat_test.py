@@ -141,6 +141,18 @@ class ComparisonTests(unittest.TestCase):
         self.assertTrue(equal)
         self.assertFalse(any("optional live-services" in gap for gap in report["unvalidated"]))
 
+    def test_new_suite_requires_output_cases_without_invalidating_old_evidence(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        expected["observations"]["suite"]["version"] = 2
+        actual["observations"]["suite"]["version"] = 2
+        with self.assertRaisesRegex(compat.CompatibilityError, "output-results"):
+            self.compare(expected, actual)
+        for value in (expected, actual):
+            value["observations"]["output-results"] = {}
+            value["observations"]["output-finalization-reached"] = True
+            value["jobs"]["output-finalization-failure"] = {"conclusion": "failure"}
+        self.assertTrue(self.compare(expected, actual)[0])
+
     def test_unverified_official_version_cannot_pass(self):
         expected = snapshot("official")
         expected["observed_runner_versions"] = ["2.338.3"]

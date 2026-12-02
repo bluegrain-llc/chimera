@@ -30,6 +30,8 @@ pub struct JobManifest {
     pub defaults: HashMap<String, HashMap<String, String>>,
     #[serde(default)]
     pub environment: HashMap<String, String>,
+    /// Keep the template tokens until finalization, when step outputs are available.
+    pub job_outputs: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]
