@@ -132,7 +132,9 @@ fn decode(bytes: &[u8]) -> String {
     for (bom, little) in [([0xff, 0xfe], true), ([0xfe, 0xff], false)] {
         if let Some(bytes) = bytes.strip_prefix(&bom) {
             let mut units: Vec<_> = bytes
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| {
                     if little {
                         u16::from_le_bytes([pair[0], pair[1]])
@@ -152,7 +154,9 @@ fn decode(bytes: &[u8]) -> String {
 
 fn utf32(bytes: &[u8], little: bool) -> String {
     let mut value: String = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| {
             let bytes = [chunk[0], chunk[1], chunk[2], chunk[3]];
             let value = if little {
