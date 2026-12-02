@@ -178,7 +178,7 @@ jobs:
           OUTSIDE_FILE: ${{ hashFiles('hash-fixture/outside-link') }}
           DIRECTORY_DEFAULT: ${{ hashFiles('hash-fixture/dir-link') }}
           DIRECTORY_FOLLOW: ${{ hashFiles('--FOLLOW-SYMBOLIC-LINKS', 'hash-fixture/dir-link') }}
-          OUTSIDE_DIRECTORY: ${{ hashFiles('--follow-symbolic-links', 'hash-fixture/outside-dir-link') }}
+          OUTSIDE_DIRECTORY: ${{ hashFiles('--follow-symbolic-links', 'hash-fixture/out-dir-link') }}
           OUTSIDE_ABSOLUTE: ${{ hashFiles(steps.fixture.outputs.outside) }}
         run: |
           python3 - <<'PYTHON'
