@@ -1,0 +1,30 @@
+name: Runner compatibility reusable handoff
+on:
+  workflow_call:
+    inputs:
+      runner_labels:
+        type: string
+        required: true
+      fixture_sha:
+        type: string
+        required: true
+      message:
+        type: string
+        required: true
+    outputs:
+      forwarded:
+        value: ${{ jobs.probe.outputs.forwarded }}
+jobs:
+  probe:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    outputs:
+      forwarded: ${{ steps.output.outputs.value }}
+    steps:
+      - name: Record reusable input
+        id: output
+        env:
+          MESSAGE: ${{ inputs.message }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"reusable-input","value":os.environ["MESSAGE"]}))'
+          echo "value=$MESSAGE" >> "$GITHUB_OUTPUT"

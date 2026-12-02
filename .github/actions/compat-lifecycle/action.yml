@@ -1,0 +1,15 @@
+name: Compatibility lifecycle probe
+description: Record action pre/main/post ordering and saved state without dependencies
+inputs:
+  fail_post:
+    description: Fail the post action after recording its observation
+    default: 'false'
+outputs:
+  version:
+    description: A step output renamed by the workflow job output mapping
+runs:
+  using: node20
+  pre: pre.js
+  main: main.js
+  post: post.js
+  post-if: always()

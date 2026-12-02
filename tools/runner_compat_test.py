@@ -1,0 +1,186 @@
+import argparse
+import copy
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import runner_compat as compat
+
+
+def archive(*lines):
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as logs:
+        logs.writestr("job/1_probe.txt", "\n".join(lines))
+    return output.getvalue()
+
+
+def snapshot(engine):
+    result = {
+        "schema": 1, "engine": engine, "repository": "owner/repo", "fixture_sha": "a" * 40,
+        "engine_version": "2.338.2" if engine == "official" else "0.5.3",
+        "observed_runner_versions": ["2.338.2"] if engine == "official" else [],
+        "run_url": f"https://github.com/owner/repo/actions/runs/{engine}",
+        "conclusion": "failure", "jobs": {
+            "core": {"conclusion": "success"}, "post-failure": {"conclusion": "failure"},
+            "malformed-file": {"conclusion": "failure"},
+        },
+        "observations": {key: "value" for key in compat.REQUIRED_OBSERVATIONS},
+    }
+    result["observations"]["suite"] = {"fixture_sha": "a" * 40, "containers": False, "live_services": False}
+    return result
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_extracts_only_complete_observation_lines_and_version(self):
+        observations, versions = compat.read_observations(archive(
+            "2026-12-02T04:00:00.000Z Current runner version: '2.338.2'",
+            "2026-12-02T04:00:01.000Z echo 'CHIMERA_COMPAT_OBSERVATION=not-json'",
+            '2026-12-02T04:00:02.000Z CHIMERA_COMPAT_OBSERVATION={"case":"probe","value":{"literal":"***"}}',
+        ))
+        self.assertEqual(observations, {"probe": {"literal": "***"}})
+        self.assertEqual(versions, ["2.338.2"])
+
+    def test_duplicate_logs_must_agree(self):
+        first = 'CHIMERA_COMPAT_OBSERVATION={"case":"probe","value":1}'
+        self.assertEqual(compat.read_observations(archive(first, first))[0], {"probe": 1})
+        with self.assertRaisesRegex(compat.CompatibilityError, "Conflicting"):
+            compat.read_observations(archive(first, first.replace('1}', '2}')))
+
+    def test_malformed_observation_does_not_disappear(self):
+        with self.assertRaisesRegex(compat.CompatibilityError, "Malformed"):
+            compat.read_observations(archive(compat.MARKER + "not-json"))
+
+    def test_annotation_normalization_preserves_observable_properties(self):
+        annotation = {"path": "src/test.rs", "start_line": 3, "title": "warning", "message": "hello", "blob_href": "unstable"}
+        normalized = compat.normalize_annotation(annotation)
+        self.assertNotIn("blob_href", normalized)
+        self.assertEqual(normalized["start_line"], 3)
+        self.assertEqual(normalized["message"], "hello")
+
+    @patch.object(compat, "gh_api")
+    def test_paginates_past_first_hundred_jobs_and_annotations(self, api):
+        api.side_effect = [{"jobs": list(range(100))}, {"jobs": [100]}]
+        self.assertEqual(compat.pages("jobs?filter=all", "jobs"), list(range(101)))
+        self.assertEqual(api.call_args_list[1].args[0], "jobs?filter=all&per_page=100&page=2")
+        api.side_effect = [list(range(100)), [100]]
+        self.assertEqual(compat.pages("annotations", None), list(range(101)))
+
+    @patch.object(compat, "gh_api")
+    def test_collection_keeps_raw_evidence_and_pins_attempt(self, api):
+        run = {"status": "completed", "head_sha": "a" * 40, "run_attempt": 2,
+               "html_url": "https://github.com/owner/repo/actions/runs/4", "conclusion": "success"}
+        jobs = [{"name": "core", "status": "completed", "conclusion": "success", "steps": [], "check_run_url": "https://api.github.com/repos/owner/repo/check-runs/9"}]
+        logs = archive("Current runner version: '2.338.2'", 'CHIMERA_COMPAT_OBSERVATION={"case":"probe","value":true}')
+        api.side_effect = [run, {"jobs": jobs}, logs, []]
+        with tempfile.TemporaryDirectory() as directory:
+            result = compat.collect("owner/repo", 4, directory, "official", "2.338.2", "a" * 40)
+            self.assertEqual(result["attempt"], 2)
+            self.assertEqual((Path(directory) / "logs.zip").read_bytes(), logs)
+            self.assertEqual(json.loads((Path(directory) / "jobs.json").read_text()), jobs)
+        self.assertIn("/attempts/2/jobs", api.call_args_list[1].args[0])
+        self.assertIn("/attempts/2/logs", api.call_args_list[2].args[0])
+
+    @patch.object(compat, "gh_api")
+    def test_collection_rejects_moved_fixture_commit(self, api):
+        api.return_value = {"status": "completed", "head_sha": "b" * 40}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(compat.CompatibilityError, "pinned"):
+                compat.collect("owner/repo", 4, directory, "official", "2.338.2", "a" * 40)
+        self.assertEqual(api.call_count, 1)
+
+
+class ComparisonTests(unittest.TestCase):
+    def compare(self, left, right):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            compat.write_json(root / "official.json", left)
+            compat.write_json(root / "chimera.json", right)
+            result = compat.compare(root / "official.json", root / "chimera.json", root)
+            return result, json.loads((root / "comparison.json").read_text()), (root / "differences.diff").read_text()
+
+    def test_identical_observations_pass_and_retain_validation_gaps(self):
+        equal, report, diff = self.compare(snapshot("official"), snapshot("chimera"))
+        self.assertTrue(equal)
+        self.assertEqual(diff, "")
+        self.assertTrue(report["unvalidated"])
+
+    def test_different_values_and_types_produce_a_readable_failure(self):
+        actual = snapshot("chimera")
+        actual["observations"]["needs"] = False
+        equal, report, diff = self.compare(snapshot("official"), actual)
+        self.assertFalse(equal)
+        self.assertFalse(report["equal"])
+        self.assertIn('"needs": false', diff)
+
+    def test_missing_observations_cannot_pass_even_when_both_runs_agree(self):
+        left, right = snapshot("official"), snapshot("chimera")
+        left["observations"].pop("needs")
+        right["observations"].pop("needs")
+        with self.assertRaisesRegex(compat.CompatibilityError, "Missing official.*needs"):
+            self.compare(left, right)
+
+    def test_different_fixture_heads_cannot_be_compared(self):
+        actual = snapshot("chimera")
+        actual["fixture_sha"] = "b" * 40
+        with self.assertRaisesRegex(compat.CompatibilityError, "identical fixture"):
+            self.compare(snapshot("official"), actual)
+
+    def test_enabled_service_fixture_requires_its_observation(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        expected["observations"]["suite"]["live_services"] = True
+        actual["observations"]["suite"]["live_services"] = True
+        with self.assertRaisesRegex(compat.CompatibilityError, "artifact-oidc"):
+            self.compare(expected, actual)
+        for value in (expected, actual):
+            value["observations"]["artifact-oidc"] = {"artifact": True, "oidc": True}
+        equal, report, _ = self.compare(expected, actual)
+        self.assertTrue(equal)
+        self.assertFalse(any("optional live-services" in gap for gap in report["unvalidated"]))
+
+    def test_unverified_official_version_cannot_pass(self):
+        expected = snapshot("official")
+        expected["observed_runner_versions"] = ["2.338.3"]
+        with self.assertRaisesRegex(compat.CompatibilityError, "not verified"):
+            self.compare(expected, snapshot("chimera"))
+
+    def test_broken_reference_fixture_cannot_pass_even_when_chimera_agrees(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        expected["jobs"]["post-failure"]["conclusion"] = "success"
+        actual["jobs"]["post-failure"]["conclusion"] = "success"
+        with self.assertRaisesRegex(compat.CompatibilityError, "Official fixture post-failure"):
+            self.compare(expected, actual)
+
+
+class RecoveryTests(unittest.TestCase):
+    @patch.object(compat, "gh_api")
+    @patch.object(compat, "dispatch")
+    def test_uncertain_dispatch_is_recorded_before_write_and_never_retried(self, dispatch, api):
+        api.return_value = {"sha": "a" * 40}
+        dispatch.side_effect = compat.CompatibilityError("connection lost")
+        with tempfile.TemporaryDirectory() as directory:
+            args = argparse.Namespace(repo="owner/repo", ref="main", output=directory,
+                                      official_labels=["official"], chimera_labels=["chimera"],
+                                      official_version="2.338.2", chimera_version="0.5.3",
+                                      containers=False, live_services=False, timeout=-1)
+            with self.assertRaisesRegex(compat.CompatibilityError, "connection lost"):
+                compat.run_pair(args)
+            retained = json.loads((Path(directory) / "dispatch.json").read_text())
+            self.assertEqual(retained["dispatches"], {"official": "requested"})
+            dispatch.side_effect = None
+            with self.assertRaisesRegex(compat.CompatibilityError, "deadline"):
+                compat.run_pair(args)
+            # Only the unattempted Chimera dispatch is sent on resume.
+            self.assertEqual(dispatch.call_count, 2)
+            self.assertEqual(dispatch.call_args.args[4], "chimera")
+            changed = copy.copy(args)
+            changed.official_version = "2.338.3"
+            with self.assertRaisesRegex(compat.CompatibilityError, "options differ"):
+                compat.run_pair(changed)
+
+
+if __name__ == "__main__":
+    unittest.main()

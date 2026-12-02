@@ -1,0 +1,110 @@
+# Differential runner validation
+
+The compatibility backlog is tracked in
+https://github.com/bluegrain-llc/chimera/issues/22.
+The differential harness compares observations from identical workflow fixtures
+dispatched to two dedicated runner pools. It requires Python 3.10 or later and
+an authenticated GitHub CLI with permission to dispatch workflows and read
+runs, job logs, and check annotations. It adds no Python dependencies.
+
+Provision one pool with the official runner **v2.338.2**, disable automatic
+updates, and give it a unique label such as `compat-official-2.338.2`. The source
+reference for that version is:
+
+https://github.com/actions/runner/tree/d1eb12d4b115c301201de27d667284e1a80f2ab5
+
+Build the Chimera revision under test, register it in a second pool with a
+different label such as `compat-chimera`, and record its full source commit and
+binary version. The pools must have equivalent OS/architecture, tools, Python,
+shells, repository access, and service configuration. The harness verifies the
+official runner version from its setup logs. The Chimera version is supplied by
+the operator; verify the deployed binary against that revision separately.
+
+The fixture workflows must exist on the repository's default branch before
+GitHub permits workflow dispatch. `--ref` selects a branch/tag; the harness
+resolves it to a commit, checks it again before each dispatch, checks each run's
+head, and checks out that exact commit inside the fixtures. Test the Chimera
+build made from that commit. Both runs receive identical inputs except their
+runner labels, engine identity, and workflow run IDs.
+
+The lifecycle probe is a remote action pinned to its initial fixture commit.
+The reference runner does not execute `pre` for local actions, so a local probe
+would not test all three action stages.
+
+```bash
+python3 tools/runner_compat.py run \
+  --repo bluegrain-llc/chimera --ref main \
+  --official-labels '["self-hosted","compat-official-2.338.2"]' \
+  --chimera-labels '["self-hosted","compat-chimera"]' \
+  --chimera-version 'FULL_SOURCE_COMMIT / binary-version' \
+  --output /path/outside/checkout/compatibility-run
+```
+
+The harness retains its dispatch identity **before** making each request. Resume
+with the same command and output directory after an interruption. A request
+whose response was lost is observed using that identity and is never sent again.
+If no matching run appears before the retained deadline, inspect the dispatch
+record and GitHub state. Use a new output directory for a deliberately new run.
+The deadline is not restarted on resume.
+
+`--containers` enables job/service containers and Alpine Node actions on pools
+with Docker. `--live-services` enables artifact upload/download and an OIDC
+request. These options change both runs together. Optional jobs remain visibly
+skipped when disabled. The fixtures intentionally contain a failing post action
+and a malformed environment file, so an official fixture run is expected to
+have a failure conclusion. The **comparison**, rather than a successful fixture
+conclusion, is the compatibility check.
+
+Each engine directory contains `run.json`, `jobs.json`, `annotations.json`, the
+unmodified `logs.zip`, and a derived `snapshot.json`. The top-level
+`comparison.json` links both runs and lists validation gaps;
+`differences.diff` shows mismatches. Missing required observations, malformed
+records, conflicting duplicates, wrong versions, and different fixture commits
+are errors. Exit codes are 0 for equal captured observations, 1 for mismatches,
+and 2 for incomplete evidence or collection errors. CI runs offline tests of
+the collector/comparator. Live comparison is an explicit validation command.
+
+Existing runs can be captured separately and compared without further dispatch:
+
+```bash
+python3 tools/runner_compat.py collect --repo bluegrain-llc/chimera \
+  --run-id OFFICIAL_RUN --engine official --version 2.338.2 \
+  --commit FULL_FIXTURE_SHA --output evidence/official
+python3 tools/runner_compat.py collect --repo bluegrain-llc/chimera \
+  --run-id CHIMERA_RUN --engine chimera --version 'SOURCE_COMMIT / version' \
+  --commit FULL_FIXTURE_SHA --output evidence/chimera
+python3 tools/runner_compat.py compare \
+  --official evidence/official/snapshot.json \
+  --chimera evidence/chimera/snapshot.json --output evidence
+```
+
+## Comparison boundaries and outstanding coverage
+
+The comparator compares job/step statuses and conclusions, check annotations,
+and explicitly recorded workflow observations. It strips only the log timestamp
+before parsing observation records. It excludes runner-internal setup/completion
+steps from step comparison, and excludes annotation blob links. It does not
+rewrite observation strings, paths, values, or error messages to hide differences.
+Original infrastructure steps and logs remain available for inspection. Raw logs
+use the runner's masking; treat the evidence directory as sensitive because a
+masking defect is itself under test. Fixture secrets are synthetic, and the
+fixtures never print runtime or OIDC tokens.
+
+Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
+expression types, collection equality, formatting, whole `vars`, file hashing and
+exclusions, lifecycle state and failed posts, environment-file propagation and
+isolation, malformed files, annotation commands, literal/base64 masking, summary
+file creation, and server-expanded matrix/reusable-workflow handoffs. Optional
+fixtures exercise Docker HOME/service health, Alpine actions, artifacts, and OIDC.
+GitHub owns matrix expansion and reusable-workflow scheduling.
+
+An equal comparison proves equality only for the captured observations. The
+following remain explicit validation gaps, tracked by the backlog and not
+silently counted as passed: private shared action downloads; rendered summaries
+and deployment URLs; complete problem-matcher behavior and encoded/regex masks;
+all Docker options and image health/pull/shell combinations; cache backends and
+service versions; external cancellation and signal timing; ownership renewal
+faults; runner-group/removal/ephemeral/JIT lifecycle; job/container hooks; and
+Windows/GHES environments. Extend fixtures and retained service evidence as
+those capabilities are implemented. This initial harness does not close the
+full differential-testing issue or claim full runner compatibility.
