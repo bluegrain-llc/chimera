@@ -54,7 +54,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":6,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":7,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -866,3 +866,114 @@ jobs:
           POST: ${{ needs.deployment-post.result }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"deployment-results","value":{key:os.environ[key] for key in ["LITERAL","MISSING","VALUES","POST"]}}))'
+
+  commands:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Commands and annotation properties
+        id: annotations
+        run: python3 tests/compatibility/commands_probe.py annotations
+      - name: Pause commands across steps
+        run: python3 tests/compatibility/commands_probe.py pause
+      - name: Resume commands across steps
+        id: resume
+        run: python3 tests/compatibility/commands_probe.py resume
+      - name: Register job matchers
+        run: python3 tests/compatibility/commands_probe.py register
+      - name: Match multiline and colored output
+        run: python3 tests/compatibility/commands_probe.py match
+      - name: Node lifecycle commands
+        uses: bluegrain-llc/chimera/.github/actions/compat-commands@74d085436a6bae3d5598dd817032ccaa523c23f3
+      - name: Nested matcher lifecycle
+        uses: ./.github/actions/compat-command-composite
+      - name: Remove matcher by file
+        run: python3 tests/compatibility/commands_probe.py remove
+      - name: Observe command values
+        env:
+          LEGACY: ${{ steps.annotations.outputs.legacy }}
+          OBSERVED: ${{ steps.resume.outputs.observed }}
+          IGNORED: ${{ steps.resume.outputs.ignored }}
+        run: python3 tests/compatibility/commands_probe.py values
+
+  command-invalid:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [output, echo, file, pattern, insecure]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Reject malformed or disabled command
+        env:
+          MODE: ${{ matrix.mode }}
+        run: python3 tests/compatibility/commands_probe.py invalid "$MODE"
+      - name: Observe command failure cleanup
+        if: ${{ always() }}
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"command-invalid-cleanup-"+os.environ["MODE"],"value":True}))'
+
+  command-opt-in:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    env:
+      ACTIONS_ALLOW_UNSECURE_COMMANDS: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Use explicitly enabled legacy commands
+        run: python3 tests/compatibility/commands_probe.py opt-in
+      - name: Observe allowed environment value
+        run: python3 tests/compatibility/commands_probe.py opt-in-value
+
+  command-isolation:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    steps:
+      - name: Verify a new job has no registered matchers
+        run: |
+          echo 'COMPAT_SINGLE tests/compatibility/data/a.txt:1:1:E8: isolated matcher warning'
+          echo '::error file=tests/compatibility/data/a.txt,line=1::job isolation error command'
+          echo 'CHIMERA_COMPAT_OBSERVATION={"case":"command-isolation","value":true}'
+
+  command-caps:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    steps:
+      - name: Cap published warning annotations
+        run: |
+          python3 - <<'PYTHON'
+          import json
+          for number in range(1,13):
+              print(f'::warning file=tests/compatibility/data/a.txt,line={number}::cap {number}')
+          print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'command-caps','value':True}))
+          PYTHON
+
+  command-results:
+    needs: [commands, command-invalid, command-opt-in, command-isolation, command-caps]
+    if: ${{ always() && !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    steps:
+      - name: Observe command job results
+        env:
+          COMMANDS: ${{ needs.commands.result }}
+          INVALID: ${{ needs.command-invalid.result }}
+          OPT_IN: ${{ needs.command-opt-in.result }}
+          ISOLATION: ${{ needs.command-isolation.result }}
+          CAPS: ${{ needs.command-caps.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"command-results","value":{key:os.environ[key] for key in ["COMMANDS","INVALID","OPT_IN","ISOLATION","CAPS"]}}))'

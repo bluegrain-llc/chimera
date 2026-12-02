@@ -325,7 +325,7 @@ impl OutputProcessor {
     async fn stop_commands(&self, line: &str, token: String) {
         if is_weak_stop_token(&token) && !self.policy.allow_unsecure_stop_tokens {
             self.fail_command(line,format!(
-                "You cannot use a endToken that is an empty string, the string 'pause-logging', or another workflow command. Opt into insecure command execution by setting the `{ALLOW_UNSECURE_STOP_TOKENS_ENV}` environment variable to `true`."
+                "You cannot use a endToken that is an empty string, the string 'pause-logging', or another workflow command. For more information see: https://docs.github.com/actions/learn-github-actions/workflow-commands-for-github-actions#example-stopping-and-starting-workflow-commands or opt into insecure command execution by setting the `{ALLOW_UNSECURE_STOP_TOKENS_ENV}` environment variable to `true`."
             )).await;
             return;
         }
@@ -345,7 +345,7 @@ impl OutputProcessor {
             return false;
         }
         self.fail_command(line,format!(
-            "The `{command}` command is disabled. Please upgrade to using Environment Files or opt into unsecure command execution by setting the `{ALLOW_UNSECURE_COMMANDS_ENV}` environment variable to `true`."
+            "The `{command}` command is disabled. Please upgrade to using Environment Files or opt into unsecure command execution by setting the `{ALLOW_UNSECURE_COMMANDS_ENV}` environment variable to `true`. For more information see: https://github.blog/changelog/2020-10-01-github-actions-deprecating-set-env-and-add-path-commands/"
         )).await;
         true
     }

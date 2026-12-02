@@ -1,0 +1,67 @@
+import copy
+import unittest
+
+import runner_compat_commands as commands
+
+
+def snapshot():
+    annotations = [{**value,"message":message} for message,value in commands.control_annotations().items()]
+    jobs = {"commands":{"conclusion":"success","annotations":annotations},
+            "command-caps":{"conclusion":"success","annotations":[{"message":f"cap {n}"} for n in range(1,11)]},
+            "command-isolation":{"conclusion":"success","annotations":[{"message":"job isolation error command"}]},
+            "command-opt-in":{"conclusion":"success","annotations":[{"message":"Can't update NODE_OPTIONS environment variable using ::set-env:: command."}]}}
+    for mode in ("output","echo","file","pattern","insecure"):
+        jobs[f"command-invalid ({mode})"]={"conclusion":"failure","annotations":[
+            {"annotation_level":"failure","message":"Unable to process command 'x' successfully."},
+            {"annotation_level":"failure","message":"detail"}]}
+    return {"jobs":jobs,"observations":{
+        "command-values":{"LEGACY":"visible","OBSERVED":"resumed","IGNORED":""},
+        "command-opt-in":"allowed","command-results":copy.deepcopy(commands.EXPECTED_RESULTS),
+        **{"command-node-"+stage:True for stage in ("pre","main","post")}}}
+
+
+class CommandAcceptanceTests(unittest.TestCase):
+    def test_complete_synthetic_evidence_is_accepted(self):
+        self.assertEqual(commands.validate(snapshot()), {"control_annotations":16,"capped_annotations":10,"invalid_cases":5})
+
+    def test_missing_transport_fails_even_when_job_conclusions_match(self):
+        value = snapshot()
+        value["jobs"]["commands"]["annotations"] = []
+        with self.assertRaisesRegex(commands.CommandValidationError,"Missing command annotations"):
+            commands.validate(value)
+
+    def test_wrong_location_is_not_hidden_by_a_matching_message(self):
+        value = snapshot()
+        value["jobs"]["commands"]["annotations"][0]["end_column"] = 3
+        with self.assertRaisesRegex(commands.CommandValidationError,"metadata differs"):
+            commands.validate(value)
+
+    def test_removed_or_unshared_matcher_state_must_not_publish_annotations(self):
+        value = snapshot()
+        value["jobs"]["commands"]["annotations"].append({"message":"removed multiline warning"})
+        with self.assertRaisesRegex(commands.CommandValidationError,"Unexpected command annotation"):
+            commands.validate(value)
+
+    def test_job_scoped_registration_must_not_leak(self):
+        value = snapshot()
+        value["jobs"]["command-isolation"]["annotations"].append({"message":"isolated matcher warning"})
+        with self.assertRaisesRegex(commands.CommandValidationError,"leaked across jobs"):
+            commands.validate(value)
+
+    def test_annotation_cap_is_required(self):
+        value = snapshot()
+        value["jobs"]["command-caps"]["annotations"].append({"message":"cap 11"})
+        with self.assertRaisesRegex(commands.CommandValidationError,"cap differs"):
+            commands.validate(value)
+
+    def test_command_failures_need_annotations_and_a_failed_job(self):
+        value = snapshot()
+        value["jobs"]["command-invalid (file)"]["conclusion"]="success"
+        with self.assertRaisesRegex(commands.CommandValidationError,"Malformed command result"):
+            commands.validate(value)
+
+    def test_node_cleanup_must_reach_the_observation(self):
+        value = snapshot()
+        value["observations"]["command-node-post"] = False
+        with self.assertRaisesRegex(commands.CommandValidationError,"stage observation"):
+            commands.validate(value)

@@ -77,6 +77,13 @@ REQUIRED_BY_VERSION[6] = REQUIRED_BY_VERSION[5] | {"deployment-results"} | {
 }
 
 
+COMMAND_RESULTS = {"COMMANDS":"success", "INVALID":"failure", "OPT_IN":"success", "ISOLATION":"success", "CAPS":"success"}
+REQUIRED_BY_VERSION[7] = REQUIRED_BY_VERSION[6] | {
+    "command-values", "command-node-pre", "command-node-main", "command-node-post",
+    "command-opt-in", "command-isolation", "command-caps", "command-results",
+} | {"command-invalid-cleanup-" + mode for mode in ("output","echo","file","pattern","insecure")}
+
+
 def collect_deployments(repo, commit, engine, comparison_id, output):
     """Keep service evidence for environments unique to this comparison/engine."""
     if not isinstance(comparison_id, str) or not re.fullmatch(r"[0-9a-f]{32}", comparison_id):
@@ -310,6 +317,25 @@ def compare(official, chimera, output):
                 "output", "empty", "malformed", "object", "masked"} else f"deployment-{mode}")
             if expected["jobs"].get(name, {}).get("conclusion") != result["state"]:
                 raise CompatibilityError(f"Official {name} did not reach its expected conclusion")
+    if expected["observations"]["suite"].get("version", 1) >= 7:
+        observations = expected["observations"]
+        if observations["command-values"] != {"LEGACY":"visible", "OBSERVED":"resumed", "IGNORED":""}:
+            raise CompatibilityError("Official command values differ from expected output/stop behavior")
+        if observations["command-opt-in"] != "allowed" or observations["command-results"] != COMMAND_RESULTS:
+            raise CompatibilityError("Official command opt-in/job results differ from expected behavior")
+        for job, conclusion in {"commands":"success", "command-opt-in":"success", "command-isolation":"success", "command-caps":"success"}.items():
+            if expected["jobs"].get(job, {}).get("conclusion") != conclusion:
+                raise CompatibilityError(f"Official {job} did not reach its expected conclusion")
+        for mode in ("output","echo","file","pattern","insecure"):
+            if expected["jobs"].get(f"command-invalid ({mode})", {}).get("conclusion") != "failure":
+                raise CompatibilityError(f"Official invalid command {mode} did not fail")
+    if expected["observations"]["suite"].get("version", 1) >= 7:
+        from runner_compat_commands import CommandValidationError, validate
+        try:
+            validate(expected)
+            validate(actual)
+        except CommandValidationError as error:
+            raise CompatibilityError(str(error)) from error
     keys = ["conclusion", "jobs", "observations"]
     if expected["observations"]["suite"].get("version", 1) >= 6:
         keys.append("deployments")
