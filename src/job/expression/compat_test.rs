@@ -76,6 +76,10 @@ fn ordinal_case_comparison_and_surrogate_order() {
     for expression in [
         "'Hello' == 'hello'",
         "'Ä' == 'ä'",
+        "'ᾀ' == 'ᾈ'",
+        "'ᾳ' == 'ᾼ'",
+        "contains('xᾐ', 'ᾘ')",
+        "endsWith('xῳ', 'ῼ')",
         "'σ' == 'ς'",
         "'Z' < 'a' == false",
         "'𐀀' > ''",

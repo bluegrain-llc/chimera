@@ -21,6 +21,7 @@ runs:
         NUMERIC_ORDER: ${{ '2' < 10 && !('2' < '10') && false < true && true > null }}
         NAN: ${{ !('x' < 10) && !('x' >= 0) && !('x' == 0) && 'x' != 0 }}
         RADIX: ${{ '0xff' == 255 && '0o10' == 8 && '0xffffffff' == -1 && !('0Xff' == 255) }}
+        UNICODE_SIMPLE: ${{ 'ᾀ' == 'ᾈ' && 'ᾳ' == 'ᾼ' && contains('xᾐ', 'ᾘ') && endsWith('xῳ', 'ῼ') }}
         UNICODE_DETAIL: ${{ format('{0}/{1}/{2}/{3}/{4}/{5}', 'Ä' == 'ä', 'σ' == 'ς', 'ß' == 'SS', 'ı' == 'I', 'K' == 'K', '𐀀' < '') }}
         UNICODE: ${{ 'Ä' == 'ä' && 'σ' == 'ς' && !('ß' == 'SS') && !('ı' == 'I') && !('K' == 'K') && '𐀀' < '' }}
         IDENTITY: ${{ matrix == matrix && matrix.item == matrix.item && matrix.item.values == matrix.item.values && matrix <= matrix && !(fromJSON('[1]') == fromJSON('[1]')) && !(matrix.item.values.* == matrix.item.values.*) }}
@@ -31,7 +32,7 @@ runs:
         NUMBERS: ${{ format('{0}/{1}/{2}', 1e-6, 1e15, 1.2345678901234567) }}
         JOIN: ${{ join('[1,2]') == '[1,2]' && join(fromJSON('[1,2]'), fromJSON('{}')) == '1,2' && contains(fromJSON('[1]'), true) }}
       run: |
-        python3 -c 'import json,os; keys=["MIXED","NUMERIC_ORDER","NAN","RADIX","UNICODE","UNICODE_DETAIL","IDENTITY","INDEX","FORMAT","LAZY","CONVERSION","NUMBERS","JOIN"]; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expression-values","value":{k:os.environ[k] for k in keys}}))'
+        python3 -c 'import json,os; keys=["MIXED","NUMERIC_ORDER","NAN","RADIX","UNICODE","UNICODE_DETAIL","UNICODE_SIMPLE","IDENTITY","INDEX","FORMAT","LAZY","CONVERSION","NUMBERS","JOIN"]; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expression-values","value":{k:os.environ[k] for k in keys}}))'
     - name: Record action expression scope
       shell: bash
       if: env.SUB == 'nested'

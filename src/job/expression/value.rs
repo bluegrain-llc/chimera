@@ -197,6 +197,16 @@ pub(crate) fn ordinal_key(value: &str) -> Vec<u32> {
     value
         .chars()
         .map(|ch| {
+            // Rust exposes full casing. These Greek characters have a distinct
+            // Unicode simple-uppercase mapping instead of the full expansion.
+            // UnicodeData.txt simple uppercase field (Unicode 15.0.0).
+            match ch {
+                '\u{1f80}'..='\u{1f87}' | '\u{1f90}'..='\u{1f97}' | '\u{1fa0}'..='\u{1fa7}' => {
+                    return ch as u32 + 8;
+                }
+                '\u{1fb3}' | '\u{1fc3}' | '\u{1ff3}' => return ch as u32 + 9,
+                _ => {}
+            }
             let mut upper = ch.to_uppercase();
             let first = upper.next().unwrap_or(ch);
             let folded = if upper.next().is_none() && (ch.is_ascii() || !first.is_ascii()) {
