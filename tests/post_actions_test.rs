@@ -496,3 +496,65 @@ async fn continue_on_error_does_not_hide_an_invalid_post_condition() {
     assert_eq!(conclusion, JobConclusion::Failed);
     assert_eq!(lines(&log), ["main invalid"]);
 }
+
+#[tokio::test]
+async fn embedded_continue_on_error_expression_is_evaluated_for_main_and_post() {
+    for main_failure in [false, true] {
+        for tolerated in [false, true] {
+            let env = TestEnv::setup().await;
+            let ws = env.workspace.workspace_dir();
+            let log = env.tmp.path().join("log");
+            node_action(ws, &log, "nested", "always()", main_failure, !main_failure);
+            let outer = composite(
+                ws,
+                "outer",
+                "    - uses: ./.github/actions/nested\n      continue-on-error: ${{ inputs.allow_failure == 'true' }}\n",
+            );
+            let file = ws.join(".github/actions/outer/action.yml");
+            let contents = std::fs::read_to_string(&file).unwrap();
+            std::fs::write(
+                file,
+                format!("inputs:\n  allow_failure:\n    default: '{tolerated}'\n{contents}"),
+            )
+            .unwrap();
+            let manifest = manifest_with_steps(vec![outer], &env.mock_server.uri());
+            let (conclusion, _) = env.run(&manifest).await.unwrap();
+            assert_eq!(
+                conclusion,
+                if tolerated {
+                    JobConclusion::Succeeded
+                } else {
+                    JobConclusion::Failed
+                }
+            );
+            assert_eq!(lines(&log), ["main nested", "post nested nested"]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn unused_continue_on_error_expression_is_not_evaluated() {
+    let env = TestEnv::setup().await;
+    let ws = env.workspace.workspace_dir();
+    let log = env.tmp.path().join("log");
+    let mut top = node_action(ws, &log, "top", "always()", false, false);
+    top["continueOnError"] = json!("${{ fromJSON('') }}");
+    node_action(ws, &log, "nested", "always()", false, false);
+    let outer = composite(
+        ws,
+        "outer",
+        "    - uses: ./.github/actions/nested\n      continue-on-error: ${{ fromJSON('') }}\n",
+    );
+    let manifest = manifest_with_steps(vec![top, outer], &env.mock_server.uri());
+    let (conclusion, _) = env.run(&manifest).await.unwrap();
+    assert_eq!(conclusion, JobConclusion::Succeeded);
+    assert_eq!(
+        lines(&log),
+        [
+            "main top",
+            "main nested",
+            "post nested nested",
+            "post top top"
+        ]
+    );
+}

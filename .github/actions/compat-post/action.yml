@@ -7,6 +7,9 @@ inputs:
   fail_main:
     description: Fail the main entry point
     default: 'false'
+  post_wait:
+    description: Delay cleanup completion to exercise a shared composite timeout
+    default: '0'
   fail_post:
     description: Fail the cleanup entry point
     default: 'false'

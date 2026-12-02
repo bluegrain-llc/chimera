@@ -599,11 +599,12 @@ jobs:
           marker: tol-failure
       - name: tol-success
         uses: ./.github/actions/compat-post-success
+        continue-on-error: ${{ fromJSON(env.MISSING_FOR_POST_FIXTURE) }}
         with:
           marker: tol-success
       - name: tol-fail
         uses: ./.github/actions/compat-post
-        continue-on-error: true
+        continue-on-error: ${{ inputs.engine != 'never' }}
         with:
           marker: tol-fail
           fail_post: 'true'
@@ -721,8 +722,26 @@ jobs:
           INVALID: ${{ fromJSON(env.MISSING_FOR_POST_FIXTURE) }}
         run: echo unexpected-env-evaluation-success
 
+  post-timeout:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: timeout-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: timeout-final
+      - name: Composite cleanup shares one timeout
+        timeout-minutes: 1
+        uses: ./.github/actions/compat-post-timeout
+
   post-results:
-    needs: [post-sequence, post-tolerated, post-prior, post-nested, post-nested-tolerated, post-pre, post-env-failure]
+    needs: [post-sequence, post-tolerated, post-prior, post-nested, post-nested-tolerated, post-pre, post-env-failure, post-timeout]
     if: ${{ !inputs.cancellation_only && always() }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
@@ -736,8 +755,9 @@ jobs:
           NESTED_TOLERATED: ${{ needs.post-nested-tolerated.result }}
           PRE: ${{ needs.post-pre.result }}
           ENV_FAILURE: ${{ needs.post-env-failure.result }}
+          TIMEOUT: ${{ needs.post-timeout.result }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"post-results","value":{key:os.environ[key] for key in ["SEQUENCE","TOLERATED","PRIOR","NESTED","NESTED_TOLERATED","PRE","ENV_FAILURE"]}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"post-results","value":{key:os.environ[key] for key in ["SEQUENCE","TOLERATED","PRIOR","NESTED","NESTED_TOLERATED","PRE","ENV_FAILURE","TIMEOUT"]}}))'
 
   post-cancellation:
     if: inputs.cancellation_only

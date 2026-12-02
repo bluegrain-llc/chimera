@@ -213,3 +213,10 @@ absent. Compare the state and observations as well as job/step conclusions.
 This exercises cancellation handoff and cleanup, while process signal escalation
 remains tracked by #16. Dedicated runner pools are required; cancellation must
 never target an unrelated run.
+
+The post timeout probe uses two 40-second embedded cleanups inside an action with
+a one-minute timeout. Both child cleanups share the parent deadline. The second
+cleanup is interrupted, the composite post fails, and a separate job-level cleanup
+still runs. Continue-on-error expressions are evaluated only for failures, in the
+appropriate job/composite input scope. Local tests also verify an expired deadline
+starts no further child handler and that cancellation cleanup is awaited.

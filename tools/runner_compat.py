@@ -51,13 +51,14 @@ POST_ORDERS = {
     "nested-tolerated-final": ["nested-tolerated-fail", "nested-tolerated-final"],
     "pre-first": ["pre-second", "pre-first"],
     "env-final": ["env-final"],
+    "timeout-final": ["timeout-two", "timeout-final"],
 }
 POST_JOB_RESULTS = {"SEQUENCE": "failure", "TOLERATED": "success", "PRIOR": "failure",
                     "NESTED": "failure", "NESTED_TOLERATED": "success", "PRE": "failure",
-                    "ENV_FAILURE": "failure"}
+                    "ENV_FAILURE": "failure", "TIMEOUT": "failure"}
 REQUIRED_BY_VERSION[5] = REQUIRED_BY_VERSION[4] | {"post-results"} | {
     "post-cleanup-" + marker for order in POST_ORDERS.values() for marker in order
-}
+} | {"post-wait-timeout-one", "post-wait-timeout-two"}
 
 
 class CompatibilityError(Exception):

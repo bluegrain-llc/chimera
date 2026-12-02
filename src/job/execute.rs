@@ -1525,7 +1525,16 @@ async fn execute_step(
         Ok(step) => step,
         Err(e) => {
             fail_step(log_sender, &e).await;
-            return step_conclusions(StepConclusion::Failed, step.continues_on_error());
+            let context = ExprContext::new(base_env, job_state, job.failed, job.is_cancelled())
+                .with_env_values(step.environment.as_ref());
+            let continue_on_error = tolerates_failure(
+                StepConclusion::Failed,
+                &step.continue_on_error,
+                &context,
+                log_sender,
+            )
+            .await;
+            return step_conclusions(StepConclusion::Failed, continue_on_error);
         }
     };
     let step = &step;
@@ -1583,7 +1592,46 @@ async fn execute_step(
         Ok(result) => result.conclusion,
         Err(e) => fail_step(log_sender, &e).await.0,
     };
-    step_conclusions(conclusion, step.continues_on_error())
+    let context = ExprContext::new(base_env, job_state, job.failed, job.is_cancelled())
+        .with_env_values(step.environment.as_ref());
+    let continue_on_error =
+        tolerates_failure(conclusion, &step.continue_on_error, &context, log_sender).await;
+    step_conclusions(conclusion, continue_on_error)
+}
+
+/// Like ApplyContinueOnError, evaluate this only after a failure. A bad expression
+/// reports an error and leaves the original failure intact.
+pub(super) async fn tolerates_failure(
+    conclusion: StepConclusion,
+    value: &Option<Evaluable<bool>>,
+    context: &ExprContext<'_>,
+    log_sender: &LogSender,
+) -> bool {
+    if conclusion != StepConclusion::Failed {
+        return false;
+    }
+    let result = match value {
+        Some(Evaluable::Literal(value)) => Ok(*value),
+        Some(Evaluable::Expression(expression)) => {
+            super::expression::resolve_template(expression, context).and_then(|value| {
+                value
+                    .parse::<bool>()
+                    .context("continue-on-error must evaluate to a boolean")
+            })
+        }
+        None => Ok(false),
+    };
+    match result {
+        Ok(value) => value,
+        Err(error) => {
+            log_sender
+                .send(format!(
+                    "##[error]Failed to evaluate continue-on-error: {error:#}"
+                ))
+                .await;
+            false
+        }
+    }
 }
 
 fn step_conclusions(
@@ -1683,6 +1731,7 @@ async fn run_action_step(
             docker_resources,
             node_runtimes,
             job,
+            deadline: tokio::time::Instant::now() + step.timeout(),
         };
         match stage {
             ActionStage::Pre => {
@@ -1903,7 +1952,7 @@ async fn report_step_completed(
     }
 }
 
-/// The step with its `timeout-minutes` and `continue-on-error` evaluated, and
+/// The step with its `timeout-minutes` evaluated, and
 /// whether its `if:` holds. Like the official runner, an expression in any of them
 /// that cannot be evaluated fails the step rather than skipping it.
 fn plan_step(step: &Step, ctx: &ExprContext) -> (Step, Result<bool>) {
@@ -1945,12 +1994,6 @@ fn resolve_step_fields(step: &Step, ctx: &ExprContext) -> Result<Step> {
             .map(|v| resolve_evaluable(v, ctx))
             .transpose()
             .context("evaluating the step's timeout-minutes")?,
-        continue_on_error: step
-            .continue_on_error
-            .clone()
-            .map(|v| resolve_evaluable(v, ctx))
-            .transpose()
-            .context("evaluating the step's continue-on-error")?,
         ..step.clone()
     })
 }
