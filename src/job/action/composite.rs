@@ -169,6 +169,7 @@ async fn run_composite_action_inner(
         &output_env,
         job_state,
         scope.step.environment.as_ref(),
+        &scope.environment_before,
     );
     job_state.step_outputs = caller_step_outputs;
     job_state.step_outcomes = caller_step_outcomes;
@@ -191,6 +192,8 @@ async fn run_sub_steps(
     let mut status = StepConclusion::Succeeded;
     for sub_step in sub_steps {
         // Rebuilt for every sub-step, so env and PATH changes from earlier ones apply.
+        let environment_before = job_state.env.clone();
+        job_state.last_env_updates.clear();
         let env = scope.env(job_state, ctx.workspace);
         let expression_env = scope.expression_env(&env);
         let job_cancelled = ctx.job.is_cancelled();
@@ -251,11 +254,12 @@ async fn run_sub_steps(
 
         let outputs = take_sub_step_file_commands(job_state, &sub_step.key);
         let continue_on_error = if let Some(declared) = result_env {
-            let expression_context =
+            let mut expression_context =
                 ExprContext::new(&expression_env, job_state, false, ctx.job.is_cancelled())
-                    .with_env_values(Some(&declared))
                     .with_action_inputs()
                     .with_action_status(status);
+            expression_context.expression_env =
+                Some(job_state.completed_environment(&environment_before, Some(&declared)));
             tolerates_failure(
                 conclusion,
                 &sub_step.continue_on_error,
@@ -365,6 +369,7 @@ struct ActionScope<'a> {
     step: &'a Step,
     base_env: &'a HashMap<String, String>,
     inputs: HashMap<String, String>,
+    environment_before: HashMap<String, String>,
     action_path: String,
 }
 
@@ -393,6 +398,7 @@ impl<'a> ActionScope<'a> {
             step,
             base_env,
             inputs: HashMap::new(),
+            environment_before: job_state.env.clone(),
             action_path,
         };
         let env = scope.env(job_state, ctx.workspace);
@@ -627,10 +633,11 @@ fn evaluate_action_outputs(
     env: &HashMap<String, String>,
     job_state: &JobState,
     declared_env: Option<&HashMap<String, String>>,
+    environment_before: &HashMap<String, String>,
 ) -> Result<HashMap<String, String>> {
-    let ctx = ExprContext::new(env, job_state, false, false)
-        .with_env_values(declared_env)
-        .with_action_inputs();
+    let mut ctx = ExprContext::new(env, job_state, false, false);
+    ctx.expression_env = Some(environment_before.clone());
+    let ctx = ctx.with_env_values(declared_env).with_action_inputs();
     metadata
         .outputs
         .iter()
@@ -984,7 +991,7 @@ async fn run_action_inner(
         )
         .await
     } else if metadata.runs.is_composite() {
-        match stage {
+        let result = match stage {
             ActionStage::Pre => {
                 run_composite_pre(ctx, action_dir, metadata, step, job_state, env, depth).await
             }
@@ -992,7 +999,9 @@ async fn run_action_inner(
                 run_composite_action(ctx, action_dir, metadata, step, job_state, env, depth).await
             }
             ActionStage::Post => run_composite_post(ctx, step, job_state).await,
-        }
+        };
+        job_state.last_env_updates.clear();
+        result
     } else if metadata.runs.is_docker() {
         super::docker::run_docker_metadata_action(
             action_dir,
@@ -1172,6 +1181,8 @@ async fn run_nested_pre(
         return skipped;
     };
 
+    let environment_before = job_state.env.clone();
+    job_state.last_env_updates.clear();
     let env = scope.env(job_state, ctx.workspace);
     let expression_env = scope.expression_env(&env);
     let job_cancelled = ctx.job.is_cancelled();
@@ -1242,14 +1253,16 @@ async fn run_nested_pre(
         );
     }
     let conclusion = conclusion_of(result, ctx.log_sender).await;
-    let expression_context = ExprContext::new(
+    let mut expression_context = ExprContext::new(
         &expression_env,
         job_state,
         ctx.job.failed,
         ctx.job.is_cancelled(),
     )
-    .with_env_values(nested_step.environment.as_ref())
     .with_action_inputs();
+    expression_context.expression_env = Some(
+        job_state.completed_environment(&environment_before, nested_step.environment.as_ref()),
+    );
     let continue_on_error = tolerates_failure(
         conclusion,
         &nested_step.continue_on_error,
@@ -1284,6 +1297,8 @@ async fn run_composite_post_inner(
 
     let mut status = StepConclusion::Succeeded;
     for post in posts.iter().rev() {
+        let environment_before = job_state.env.clone();
+        job_state.last_env_updates.clear();
         let job_cancelled = ctx.job.is_cancelled();
         let should_run = post.condition_holds(job_state, ctx.job.failed, job_cancelled);
         if matches!(should_run, Ok(false)) {
@@ -1304,10 +1319,12 @@ async fn run_composite_post_inner(
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
         take_sub_step_file_commands(job_state, state_key(&post.step));
-        let expression_context =
+        let mut expression_context =
             ExprContext::new(&post.env, job_state, ctx.job.failed, ctx.job.is_cancelled())
-                .with_env_values(post.step.environment.as_ref())
                 .with_inputs(&post.inputs);
+        expression_context.expression_env = Some(
+            job_state.completed_environment(&environment_before, post.step.environment.as_ref()),
+        );
         let continue_on_error = ran_handler
             && tolerates_failure(
                 conclusion,

@@ -49,16 +49,7 @@ impl<'a> ExprContext<'a> {
     ) -> Self {
         Self {
             env,
-            // SetEnvFileCommand stores a global empty-name value before
-            // SetEnvContext rejects it; it never enters the expression context.
-            expression_env: Some(
-                job_state
-                    .env
-                    .iter()
-                    .filter(|(name, _)| !name.is_empty())
-                    .map(|(name, value)| (name.clone(), value.clone()))
-                    .collect(),
-            ),
+            expression_env: Some(job_state.env.clone()),
             action_inputs: None,
             secrets: &job_state.secrets,
             step_outputs: &job_state.step_outputs,

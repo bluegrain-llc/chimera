@@ -324,7 +324,7 @@ async fn top_level_pre_and_post_outputs_do_not_leak_into_main_step_contexts() {
 }
 
 #[tokio::test]
-async fn empty_env_name_fails_after_global_assignment_without_exposing_an_expression_value() {
+async fn empty_env_name_fails_but_later_steps_rebuild_the_expression_environment() {
     let env = TestEnv::setup().await;
     let mut write = script_step(
         "write",
@@ -337,7 +337,7 @@ async fn empty_env_name_fails_after_global_assignment_without_exposing_an_expres
             script_step(
                 "check",
                 r#"
-        test -z '${{ env[''] }}'
+        test '${{ env[''] }}' = accepted
         test -z "${AFTER_EMPTY-}"
         python3 -c 'import os; assert "" not in os.environ'
     "#,
@@ -432,6 +432,97 @@ async fn path_file_and_legacy_commands_use_the_job_culture_for_deduplication() {
         let result = env.run(&manifest).await.unwrap();
 
         assert_eq!(result.0, JobConclusion::Succeeded, "{culture}");
+    }
+}
+
+#[tokio::test]
+async fn empty_name_failures_keep_the_current_context_and_rebuild_the_next_one() {
+    let env = TestEnv::setup().await;
+    let mut first = script_step(
+        "first",
+        r#"printf 'VALUE=global\n=first\n' > "$GITHUB_ENV""#,
+    );
+    first["environment"] = serde_json::json!({"VALUE":"declared"});
+    first["continueOnError"] = serde_json::json!("${{ env[''] == '' && env.VALUE == 'global' }}");
+    let mut second = script_step("second", r#"printf '=second\n' > "$GITHUB_ENV""#);
+    second["continueOnError"] = serde_json::json!("${{ env[''] == 'first' }}");
+    let mut manifest = manifest_with_steps(
+        vec![
+            first,
+            second,
+            script_step(
+                "check",
+                r#"test '${{ env[''] }}' = second; test '${{ steps.first.outcome }}' = failure; test '${{ steps.second.outcome }}' = failure"#,
+            ),
+        ],
+        &env.mock_server.uri(),
+    );
+
+    manifest.environment.insert("VALUE".into(), "global".into());
+
+    assert_eq!(
+        env.run(&manifest).await.unwrap().0,
+        JobConclusion::Succeeded
+    );
+}
+
+#[tokio::test]
+async fn composite_outputs_and_failure_conditions_keep_the_parent_environment() {
+    for tolerate_child in [false, true] {
+        let env = TestEnv::setup().await;
+        let action = env.workspace.workspace_dir().join("context-boundary");
+        std::fs::create_dir_all(&action).unwrap();
+        std::fs::write(
+            action.join("action.yml"),
+            format!(
+                r#"name: contexts
+outputs:
+  original:
+    value: ${{{{ env.VALUE }}}}
+  empty:
+    value: ${{{{ env[''] }}}}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      continue-on-error: {}
+      run: printf 'VALUE=new\n=accepted\nAFTER_EMPTY=lost\n' > "$GITHUB_ENV"
+    - shell: bash
+      if: always()
+      run: test '${{{{ env[''] }}}}' = accepted; test '${{{{ env.VALUE }}}}' = new
+"#,
+                if tolerate_child {
+                    "${{ env.VALUE == 'new' && env[''] == '' }}"
+                } else {
+                    "false"
+                }
+            ),
+        )
+        .unwrap();
+        let mut composite = local_action_step("composite", "./context-boundary");
+        composite["continueOnError"] =
+            serde_json::json!("${{ env.VALUE == 'old' && env[''] == '' }}");
+        let mut manifest = manifest_with_steps(
+            vec![
+                composite,
+                script_step(
+                    "check",
+                    r#"test '${{ steps.composite.outputs.original }}' = old
+        test -z '${{ steps.composite.outputs.empty }}'
+        test '${{ env.VALUE }}' = new
+        test '${{ env[''] }}' = accepted
+        test -z "${AFTER_EMPTY-}""#,
+                ),
+            ],
+            &env.mock_server.uri(),
+        );
+        manifest.environment.insert("VALUE".into(), "old".into());
+
+        assert_eq!(
+            env.run(&manifest).await.unwrap().0,
+            JobConclusion::Succeeded,
+            "tolerate_child={tolerate_child}"
+        );
     }
 }
 

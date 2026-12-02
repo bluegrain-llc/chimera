@@ -18,14 +18,17 @@ public static class FileCommandProbe
             using var host=new HostContext("Worker",Path.Combine(directory,"probe.log"));
             var global=new GlobalContext {
                 PrependPath=input["initialPaths"]?.Values<string>().Select(value=>value!).ToList()??new(),
-                EnvironmentVariables=new Dictionary<string,string>(StringComparer.Ordinal),
+                EnvironmentVariables=input["initialEnv"]?.ToObject<Dictionary<string,string>>()??new Dictionary<string,string>(StringComparer.Ordinal),
                 StepsContext=new StepsContext()
             };
             var actual=new GitHub.Runner.Worker.ExecutionContext();
             Set(actual,"Global",global);
             Set(actual,"ContextName",input.Property("contextName")!=null?(string?)input["contextName"]:"step");
             Set(actual,"ScopeName","");
-            actual.ExpressionValues["env"]=new CaseSensitiveDictionaryContextData();
+            var expressionEnv=new CaseSensitiveDictionaryContextData();
+            foreach(var pair in global.EnvironmentVariables) expressionEnv[pair.Key]=new StringContextData(pair.Value);
+            foreach(var pair in input["declaredEnv"]?.ToObject<Dictionary<string,string>>()??new()) expressionEnv[pair.Key]=new StringContextData(pair.Value);
+            actual.ExpressionValues["env"]=expressionEnv;
             var context=DispatchProxy.Create<IExecutionContext,FileContextProxy>();
             var proxy=(FileContextProxy)(object)context;
             proxy.Context=context;

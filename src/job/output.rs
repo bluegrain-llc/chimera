@@ -381,7 +381,7 @@ impl OutputProcessor {
 
     pub async fn apply_to_job_state(&self, job_state: &mut JobState) {
         for (key, value) in self.env_buf.lock().await.drain(..) {
-            job_state.env.insert(key, value);
+            job_state.set_env(key, value);
         }
         for path in self.path_buf.lock().await.drain(..) {
             if let Err(error) = job_state.prepend_path(path) {

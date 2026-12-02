@@ -900,6 +900,102 @@
         "issues": [],
         "commandResult": null
       }
+    },
+    {
+      "name": "empty-env-existing",
+      "input": {
+        "culture": "",
+        "initialEnv": {
+          "": "old"
+        },
+        "env": "=changed\nAFTER=lost\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "": "changed"
+        },
+        "expressionEnv": {
+          "": "old"
+        },
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'env' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Value cannot be null. (Parameter 'name')"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "env-overrides-declared-with-same-global-value",
+      "input": {
+        "culture": "",
+        "initialEnv": {
+          "VALUE": "global"
+        },
+        "declaredEnv": {
+          "VALUE": "declared"
+        },
+        "env": "VALUE=global\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "VALUE": "global"
+        },
+        "expressionEnv": {
+          "VALUE": "global"
+        },
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "empty-env-declared",
+      "input": {
+        "culture": "",
+        "initialEnv": {
+          "": "global"
+        },
+        "declaredEnv": {
+          "": "declared"
+        },
+        "env": "=changed\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "": "changed"
+        },
+        "expressionEnv": {
+          "": "declared"
+        },
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'env' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Value cannot be null. (Parameter 'name')"
+          }
+        ],
+        "commandResult": "Failed"
+      }
     }
   ]
 }

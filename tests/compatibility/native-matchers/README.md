@@ -48,4 +48,5 @@ File-command fixtures run the real FileCommandManager.ProcessFiles with its path
 environment, state and output extensions. A proxy records issues and command
 results, while a real ExecutionContext handles environment and output contexts.
 Summary processing is checked separately above. These cases retain partial
-assignments, empty-name failures, directory errors and Unicode PATH comparisons.
+assignments, empty-name failures, current versus global environment contexts,
+declared environment overrides, directory errors and Unicode PATH comparisons.

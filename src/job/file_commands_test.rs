@@ -24,6 +24,11 @@ async fn native_processing_matches_assignments_diagnostics_and_conclusions() {
         )
         .unwrap();
         let mut job = JobState::new(SecretMasker::default(), HashMap::new(), json!({}));
+        job.env =
+            serde_json::from_value(input.get("initialEnv").cloned().unwrap_or(json!({}))).unwrap();
+        let environment_before = job.env.clone();
+        let declared: HashMap<String, String> =
+            serde_json::from_value(input.get("declaredEnv").cloned().unwrap_or(json!({}))).unwrap();
         job.set_path_culture(input.get("culture").and_then(Value::as_str))
             .unwrap();
         job.path_prepends =
@@ -68,7 +73,9 @@ async fn native_processing_matches_assignments_diagnostics_and_conclusions() {
 
         let expected = &case["expected"];
         let base_env = HashMap::new();
-        let context = crate::job::expression::ExprContext::new(&base_env, &job, false, false);
+        let mut context = crate::job::expression::ExprContext::new(&base_env, &job, false, false);
+        context.expression_env =
+            Some(job.completed_environment(&environment_before, Some(&declared)));
         let expression_env =
             crate::job::expression::resolve_expression("${{ toJSON(env) }}", &context).unwrap();
         assert_eq!(

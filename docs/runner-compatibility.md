@@ -144,7 +144,12 @@ falling back to the process locale. Native processor fixtures cover canonical
 Unicode, ignorable characters, and seven cultures, including Thai space handling
 and Japanese width handling. Private/generated step contexts publish neither
 outputs nor outcomes. C# fixtures call the real native file manager and context
-methods; none run in production.
+methods; none run in production. Empty-name environment assignments fail the
+current handler after updating global storage. Later steps rebuild their expression
+environment from that storage. Successful file assignments override the current
+handler's declared environment, while composite outputs and parent failure
+conditions retain the parent context. Native and integration cases cover these
+context boundaries.
 Local Rust integration tests cover scripts, Node actions, Docker actions, and
 composite scripts inside a job container, with Docker cases gated in hosted CI.
 

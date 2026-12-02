@@ -66,6 +66,8 @@ pub struct JobState {
     pub matcher_timeout: Duration,
     pub deprecate_output_commands: bool,
     pub env: HashMap<String, String>,
+    pub(crate) env_updates: Vec<(String, String)>,
+    pub(crate) last_env_updates: HashMap<String, String>,
     pub path_prepends: Vec<String>,
     path_comparison: Option<super::path::PathComparison>,
     pub outputs: HashMap<String, String>,
@@ -116,6 +118,8 @@ impl JobState {
             matcher_timeout: Duration::from_secs(1),
             deprecate_output_commands: false,
             env: HashMap::new(),
+            env_updates: Vec::new(),
+            last_env_updates: HashMap::new(),
             path_prepends: Vec::new(),
             path_comparison: None,
             outputs: HashMap::new(),
@@ -132,6 +136,24 @@ impl JobState {
             default_shell: None,
             debug_enabled,
         }
+    }
+
+    pub(crate) fn set_env(&mut self, name: String, value: String) {
+        self.env_updates.push((name.clone(), value.clone()));
+        self.env.insert(name, value);
+    }
+
+    pub(crate) fn completed_environment(
+        &self,
+        before: &HashMap<String, String>,
+        declared: Option<&HashMap<String, String>>,
+    ) -> HashMap<String, String> {
+        let mut values = before.clone();
+        if let Some(declared) = declared {
+            values.extend(declared.clone());
+        }
+        values.extend(self.last_env_updates.clone());
+        values
     }
 
     pub(crate) fn set_path_culture(&mut self, culture: Option<&str>) -> Result<()> {
@@ -1755,6 +1777,8 @@ async fn execute_step(
         "executing step"
     );
 
+    let environment_before = job_state.env.clone();
+    job_state.last_env_updates.clear();
     let result = if step.is_script() {
         // Script steps: container mode if docker_resources has a job container, else host
         if let Some(resources) = docker_resources.filter(|r| r.job_container_id().is_some()) {
@@ -1802,8 +1826,9 @@ async fn execute_step(
         Ok(result) => result.conclusion,
         Err(e) => fail_step(log_sender, &e).await.0,
     };
-    let context = ExprContext::new(base_env, job_state, job.failed, job.is_cancelled())
-        .with_env_values(step.environment.as_ref());
+    let mut context = ExprContext::new(base_env, job_state, job.failed, job.is_cancelled());
+    context.expression_env =
+        Some(job_state.completed_environment(&environment_before, step.environment.as_ref()));
     let continue_on_error =
         tolerates_failure(conclusion, &step.continue_on_error, &context, log_sender).await;
     step_conclusions(conclusion, continue_on_error)
@@ -1990,6 +2015,9 @@ async fn run_action_step(
         && job_state.embedded_posts.contains_key(state_key(step))
     {
         register_job_post(job_state, step_definition, stage, None);
+    }
+    if metadata.runs.is_composite() {
+        job_state.last_env_updates.clear();
     }
     result
 }

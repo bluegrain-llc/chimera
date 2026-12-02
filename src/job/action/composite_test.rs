@@ -713,7 +713,7 @@ fn evaluate_action_outputs_resolves_against_the_action_steps_and_inputs() {
         .insert("documented".into(), ActionOutput { value: None });
     let env = HashMap::from([("INPUT_SUFFIX".to_string(), "world".to_string())]);
 
-    let outputs = evaluate_action_outputs(&metadata, &env, &state, None).unwrap();
+    let outputs = evaluate_action_outputs(&metadata, &env, &state, None, &state.env).unwrap();
 
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs["greeting"], "hello-world");

@@ -5,7 +5,7 @@ import runner_compat_files as files
 
 
 def snapshot():
-    messages = [files.PRIMARY.format(kind) for kind in ('env','env','env','state','state','output','output')]
+    messages = [files.PRIMARY.format(kind) for kind in ('env','env','env','env','state','state','output','output')]
     messages += [files.BLOCKED, files.BLOCKED, *files.DETAILS]
     jobs = {'file-commands':{'conclusion':'success','steps':[{'name':'Check command results and isolation','conclusion':'success'}],
                             'annotations':[{'annotation_level':'failure','message':message} for message in messages]}}
@@ -21,7 +21,7 @@ def snapshot():
 
 class FileAcceptanceTests(unittest.TestCase):
     def test_accepts_complete_evidence(self):
-        self.assertEqual(files.validate(snapshot())['processing_annotations'],16)
+        self.assertEqual(files.validate(snapshot())['processing_annotations'],18)
 
     def test_rejects_missing_or_false_observation(self):
         for value in (None,False):

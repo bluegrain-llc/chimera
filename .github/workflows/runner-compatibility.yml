@@ -1047,8 +1047,12 @@ jobs:
         run: python3 tests/compatibility/environment_file_probe.py restricted
       - name: Empty environment name
         id: empty_env
-        continue-on-error: true
+        continue-on-error: ${{ env[''] == '' }}
         run: python3 tests/compatibility/environment_file_probe.py empty-env
+      - name: Replace an existing empty environment name
+        id: empty_again
+        continue-on-error: ${{ env[''] == 'accepted' }}
+        run: python3 tests/compatibility/environment_file_probe.py empty-env-again
       - name: Unicode PATH deduplication
         run: python3 tests/compatibility/environment_file_probe.py unicode-path
       - name: Node lifecycle command files
@@ -1074,7 +1078,8 @@ jobs:
             "empty":["${{ steps.empty.outcome }}","${{ steps.empty.conclusion }}","${{ steps.empty.outputs.before }}","${{ steps.empty.outputs.after }}"],
             "node":["${{ steps.node.outcome }}","${{ steps.node.conclusion }}","${{ steps.node.outputs.value }}","${{ steps.node.outputs.pre_only }}"],
             "nested":["${{ steps.nested.outcome }}","${{ steps.nested.conclusion }}"],
-            "empty_env":["${{ steps.empty_env.outcome }}","${{ steps.empty_env.conclusion }}"]}
+            "empty_env":["${{ steps.empty_env.outcome }}","${{ steps.empty_env.conclusion }}"],
+            "empty_again":["${{ steps.empty_again.outcome }}","${{ steps.empty_again.conclusion }}"]}
         run: python3 tests/compatibility/environment_file_probe.py check
 
   file-command-io:

@@ -94,6 +94,7 @@ pub(crate) struct Scope {
     files: Vec<(Kind, PathBuf)>,
     summary: Option<SummaryScope>,
     state_key: String,
+    env_updates_start: usize,
 }
 
 impl Scope {
@@ -153,6 +154,7 @@ impl Scope {
             files,
             summary,
             state_key: state_key.into(),
+            env_updates_start: job_state.env_updates.len(),
         })
     }
 
@@ -207,12 +209,12 @@ impl Scope {
                                     .await;
                             }
                             Kind::Env => {
-                                let invalid_name = key.is_empty();
-                                job_state.env.insert(key, value);
-                                if invalid_name {
+                                if key.is_empty() {
+                                    job_state.env.insert(key, value);
                                     error = Some(EMPTY_NAME_ERROR.into());
                                     break;
                                 }
+                                job_state.set_env(key, value);
                             }
                             Kind::State => {
                                 job_state.save_action_state(&self.state_key, key, value);
@@ -241,6 +243,11 @@ impl Scope {
                     .await;
             }
         }
+        job_state.last_env_updates = job_state
+            .env_updates
+            .split_off(self.env_updates_start)
+            .into_iter()
+            .collect();
         SummaryScope::complete(self.summary.take(), sender).await;
         for (_, path) in self.files {
             remove(&path).await;
