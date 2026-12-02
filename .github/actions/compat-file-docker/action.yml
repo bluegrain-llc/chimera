@@ -1,0 +1,15 @@
+name: Docker file commands
+runs:
+  using: docker
+  image: docker://alpine:3.19
+  entrypoint: sh
+  args:
+    - '-ec'
+    - |
+      for name in GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY; do
+        eval 'file=$'"$name"
+        test -f "$file" && test ! -s "$file"
+      done
+      printf 'DOCKER_FILE_VALUE=kept\ninvalid docker file\n' > "$GITHUB_ENV"
+      printf 'value=kept\n' > "$GITHUB_OUTPUT"
+      printf 'CHIMERA_COMPAT_OBSERVATION={"case":"files-docker","value":true}\n'

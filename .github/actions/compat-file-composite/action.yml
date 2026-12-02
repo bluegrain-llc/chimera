@@ -1,0 +1,16 @@
+name: Composite file commands
+runs:
+  using: composite
+  steps:
+    - uses: bluegrain-llc/chimera/.github/actions/compat-file-commands@1258340fa34edc7470c6bb21c5c70273442a514c
+      id: node
+      with:
+        marker: nested
+    - shell: bash
+      env:
+        NESTED_OUTPUT: ${{ steps.node.outputs.value }}
+        NESTED_PRE: ${{ steps.node.outputs.pre_only }}
+      run: |
+        test "$NESTED_OUTPUT" = last
+        test -z "$NESTED_PRE"
+        python3 tests/compatibility/environment_file_probe.py composite

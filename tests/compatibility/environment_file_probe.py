@@ -66,11 +66,14 @@ def main(mode):
         time.sleep(0.4)
         assert os.environ['BEFORE_ERROR'] == 'kept' and 'AFTER_ERROR' not in os.environ
         assert os.environ['FILE_ALLOWED'] == 'kept'
+        assert os.environ['COMPOSITE_FILE_VALUE'] == 'kept'
         assert not any(name in os.environ for name in ('STALE','NODE_OPTIONS','node_options'))
         values = json.loads(os.environ['FILE_RESULTS'])
         assert values == {'env':['failure','success'], 'output':['failure','success','kept',''],
                           'state':['failure','success'], 'empty':['failure','success','kept',''],
                           'node':['failure','success','last',''], 'nested':['failure','success']}, values
+    elif mode == 'composite':
+        write('GITHUB_ENV', 'COMPOSITE_FILE_VALUE=kept\ninvalid composite file\n')
     elif mode == 'directory':
         Path(os.environ['GITHUB_ENV']).unlink()
         Path(os.environ['GITHUB_ENV']).mkdir()
