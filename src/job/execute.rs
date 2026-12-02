@@ -48,6 +48,15 @@ pub struct StepOutcome {
     pub conclusion: String,
 }
 
+fn insert_context_value(values: &mut HashMap<String, String>, name: String, value: String) {
+    let name = values
+        .keys()
+        .find(|key| super::expression::eq_ignore_case(key, &name))
+        .cloned()
+        .unwrap_or(name);
+    values.insert(name, value);
+}
+
 pub struct JobState {
     pub(crate) summary_publisher: Option<super::summary::runtime::Publisher>,
     embedded_step_ids: HashMap<String, String>,
@@ -121,6 +130,15 @@ impl JobState {
             default_shell: None,
             debug_enabled,
         }
+    }
+
+    pub(crate) fn set_output(&mut self, name: String, value: String) {
+        insert_context_value(&mut self.outputs, name, value);
+    }
+
+    pub(crate) fn save_action_state(&mut self, action: &str, name: String, value: String) {
+        let state = self.action_states.entry(action.into()).or_default();
+        insert_context_value(state, name, value);
     }
 
     pub(crate) fn embedded_step_id(&mut self, key: &str) -> String {
@@ -438,12 +456,12 @@ pub async fn run_host_step(
     let argv = shell.command(&script_file.to_string_lossy());
     let (program, args) = argv.split_first().context("shell command is empty")?;
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-    let summary = super::summary::runtime::Scope::begin(
-        job_state.summary_publisher.as_ref(),
-        &job_state.masks,
+    let file_commands = super::file_commands::Scope::begin(
+        job_state,
         workspace,
         &mut env,
         &step.id,
+        step.context_name.as_deref().unwrap_or(&step.id),
         false,
     )
     .await?;
@@ -459,17 +477,8 @@ pub async fn run_host_step(
         ProcessKind::Script,
     )
     .await;
-    super::summary::runtime::Scope::complete(summary, log_sender).await;
-
-    // Re-key saved state from the empty-key bucket into the correct action-keyed bucket
-    if let Some(unnamed_state) = job_state.action_states.remove("") {
-        let key = step.context_name.as_deref().unwrap_or(&step.id);
-        job_state
-            .action_states
-            .entry(key.to_string())
-            .or_default()
-            .extend(unnamed_state);
-    }
+    let result =
+        super::file_commands::Scope::complete(file_commands, job_state, log_sender, result).await;
 
     let _ = std::fs::remove_file(&script_file);
     result
@@ -519,12 +528,12 @@ pub async fn run_container_step(
         None => "/github/workspace".into(),
     };
 
-    let summary = super::summary::runtime::Scope::begin(
-        job_state.summary_publisher.as_ref(),
-        &job_state.masks,
+    let file_commands = super::file_commands::Scope::begin(
+        job_state,
         workspace,
         &mut env,
         &step.id,
+        step.context_name.as_deref().unwrap_or(&step.id),
         true,
     )
     .await?;
@@ -541,17 +550,8 @@ pub async fn run_container_step(
         ProcessKind::Script,
     )
     .await;
-    super::summary::runtime::Scope::complete(summary, log_sender).await;
-
-    // Re-key saved state from the empty-key bucket into the correct action-keyed bucket
-    if let Some(unnamed_state) = job_state.action_states.remove("") {
-        let key = step.context_name.as_deref().unwrap_or(&step.id);
-        job_state
-            .action_states
-            .entry(key.to_string())
-            .or_default()
-            .extend(unnamed_state);
-    }
+    let result =
+        super::file_commands::Scope::complete(file_commands, job_state, log_sender, result).await;
 
     let _ = std::fs::remove_file(&script_file);
     result
@@ -723,7 +723,7 @@ fn evaluate_step_inputs(
 pub fn build_step_env(
     step: &Step,
     job_state: &JobState,
-    workspace: &Workspace,
+    _workspace: &Workspace,
     base_env: &HashMap<String, String>,
 ) -> HashMap<String, String> {
     let mut env = base_env.clone();
@@ -742,21 +742,13 @@ pub fn build_step_env(
         }
     }
 
-    if let Ok(file_env) = workspace.read_env_file() {
-        env.extend(file_env);
-    }
-
-    if let Ok(extra_paths) = workspace.read_path_file() {
-        let mut all_paths = job_state.path_prepends.clone();
-        all_paths.extend(extra_paths);
-        if !all_paths.is_empty() {
-            let prepend = newest_first(&all_paths).join(":");
-            let path = match env.get("PATH") {
-                Some(existing) if !existing.is_empty() => format!("{prepend}:{existing}"),
-                _ => prepend,
-            };
-            env.insert("PATH".into(), path);
-        }
+    if !job_state.path_prepends.is_empty() {
+        let prepend = newest_first(&job_state.path_prepends).join(":");
+        let path = match env.get("PATH") {
+            Some(existing) if !existing.is_empty() => format!("{prepend}:{existing}"),
+            _ => prepend,
+        };
+        env.insert("PATH".into(), path);
     }
 
     env
@@ -1098,6 +1090,8 @@ pub async fn run_all_steps(
                 }
             };
 
+            // Native pre/post execution contexts do not publish step outputs.
+            job_state.outputs.clear();
             let legacy_log_id = logger.log_id();
             trackers[tracker_idx].issues = logger.sender().issues();
             logger.finish().await;
@@ -1116,26 +1110,6 @@ pub async fn run_all_steps(
                 legacy_log_id,
             )
             .await;
-
-            // Read file-based outputs/env/path/state after pre steps
-            if let Ok(file_outputs) = workspace.read_output_file() {
-                job_state.outputs.extend(file_outputs);
-            }
-            if let Ok(file_env) = workspace.read_env_file() {
-                job_state.env.extend(file_env);
-            }
-            if let Ok(extra_paths) = workspace.read_path_file() {
-                job_state.path_prepends.extend(extra_paths);
-            }
-            if let Ok(file_state) = workspace.read_state_file() {
-                let key = pre_step.context_name.as_deref().unwrap_or(&pre_step.id);
-                job_state
-                    .action_states
-                    .entry(key.to_string())
-                    .or_default()
-                    .extend(file_state);
-            }
-            workspace.clear_step_files();
 
             match result_conclusion {
                 ResultsConclusion::Cancelled => job_cancelled = true,
@@ -1271,34 +1245,11 @@ pub async fn run_all_steps(
         )
         .await;
 
-        // Read file-based outputs/env/path/state after each step.
-        // Modern actions use these files instead of legacy :: workflow commands.
-        if let Ok(file_outputs) = workspace.read_output_file() {
-            job_state.outputs.extend(file_outputs);
-        }
-        if let Ok(file_env) = workspace.read_env_file() {
-            job_state.env.extend(file_env);
-        }
-        if let Ok(extra_paths) = workspace.read_path_file() {
-            job_state.path_prepends.extend(extra_paths);
-        }
-        // Read GITHUB_STATE file (used by @actions/core saveState)
-        if let Ok(file_state) = workspace.read_state_file() {
-            let key = step.context_name.as_deref().unwrap_or(&step.id);
-            job_state
-                .action_states
-                .entry(key.to_string())
-                .or_default()
-                .extend(file_state);
-        }
-        // Clear the files so the next step starts fresh
-        workspace.clear_step_files();
-
         // Save this step's outputs for `steps.<id>.outputs.<name>` resolution.
         // Always take() to prevent outputs from bleeding into subsequent steps.
         let step_key = step.context_name.as_deref().unwrap_or(&step.id);
         let step_outs = std::mem::take(&mut job_state.outputs);
-        if !step_outs.is_empty() {
+        if !step_outs.is_empty() && !step_key.starts_with("__") {
             job_state
                 .step_outputs
                 .insert(step_key.to_string(), step_outs);
@@ -1439,6 +1390,8 @@ pub async fn run_all_steps(
                 }
             };
 
+            // Native pre/post execution contexts do not publish step outputs.
+            job_state.outputs.clear();
             let legacy_log_id = logger.log_id();
             trackers[tracker_idx].issues = logger.sender().issues();
             logger.finish().await;
@@ -1457,26 +1410,6 @@ pub async fn run_all_steps(
                 legacy_log_id,
             )
             .await;
-
-            // Read file-based outputs/env/path/state after post steps too
-            if let Ok(file_outputs) = workspace.read_output_file() {
-                job_state.outputs.extend(file_outputs);
-            }
-            if let Ok(file_env) = workspace.read_env_file() {
-                job_state.env.extend(file_env);
-            }
-            if let Ok(extra_paths) = workspace.read_path_file() {
-                job_state.path_prepends.extend(extra_paths);
-            }
-            if let Ok(file_state) = workspace.read_state_file() {
-                let key = post_step.context_name.as_deref().unwrap_or(&post_step.id);
-                job_state
-                    .action_states
-                    .entry(key.to_string())
-                    .or_default()
-                    .extend(file_state);
-            }
-            workspace.clear_step_files();
 
             match result_conclusion {
                 ResultsConclusion::Cancelled => job_cancelled = true,

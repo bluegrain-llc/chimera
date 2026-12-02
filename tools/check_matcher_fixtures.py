@@ -95,6 +95,12 @@ def check_fixtures(command):
         if response != {"ok":True, "result":case["expected"]}:
             raise RuntimeError(f"Native env-file parsing changed: {case['name']}; observed: {response}")
     counts["env_file"] = len(env_cases)
+    output_cases = json.loads((ROOT / "tests/fixtures/env_output_name_native.json").read_text())["cases"]
+    responses = invoke(command, [{"op":"outputName", "name":case["name"]} for case in output_cases])
+    for case, response in zip(output_cases, responses):
+        if response != case["expected"]:
+            raise RuntimeError(f"Native output name validation changed: {response}")
+    counts["output_name"] = len(output_cases)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")

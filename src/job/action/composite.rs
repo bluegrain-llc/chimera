@@ -249,7 +249,7 @@ async fn run_sub_steps(
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
 
-        let outputs = take_sub_step_file_commands(job_state, ctx.workspace, &sub_step.key);
+        let outputs = take_sub_step_file_commands(job_state, &sub_step.key);
         let continue_on_error = if let Some(declared) = result_env {
             let expression_context =
                 ExprContext::new(&expression_env, job_state, false, ctx.job.is_cancelled())
@@ -574,24 +574,11 @@ impl SubStep {
 /// sub-step's own key, where its post step looks for it.
 fn take_sub_step_file_commands(
     job_state: &mut JobState,
-    workspace: &Workspace,
     state_key: &str,
 ) -> HashMap<String, String> {
-    let mut outputs = std::mem::take(&mut job_state.outputs);
-    if let Ok(file_outputs) = workspace.read_output_file() {
-        outputs.extend(file_outputs);
-    }
-    if let Ok(file_env) = workspace.read_env_file() {
-        job_state.env.extend(file_env);
-    }
-    if let Ok(extra_paths) = workspace.read_path_file() {
-        job_state.path_prepends.extend(extra_paths);
-    }
+    let outputs = std::mem::take(&mut job_state.outputs);
 
-    let mut state = job_state.action_states.remove("").unwrap_or_default();
-    if let Ok(file_state) = workspace.read_state_file() {
-        state.extend(file_state);
-    }
+    let state = job_state.action_states.remove("").unwrap_or_default();
     if !state.is_empty() {
         job_state
             .action_states
@@ -600,7 +587,6 @@ fn take_sub_step_file_commands(
             .extend(state);
     }
 
-    workspace.clear_sub_step_files();
     outputs
 }
 
@@ -685,12 +671,12 @@ async fn run_nested_script(
 
     let step_id = job_state.embedded_step_id(&sub_step.key);
     let mut env = env.clone();
-    let summary = crate::job::summary::runtime::Scope::begin(
-        job_state.summary_publisher.as_ref(),
-        &job_state.masks,
+    let file_commands = crate::job::file_commands::Scope::begin(
+        job_state,
         ctx.workspace,
         &mut env,
         &step_id,
+        &sub_step.key,
         job_container.is_some(),
     )
     .await?;
@@ -731,7 +717,13 @@ async fn run_nested_script(
             .await
         }
     };
-    crate::job::summary::runtime::Scope::complete(summary, ctx.log_sender).await;
+    let result = crate::job::file_commands::Scope::complete(
+        file_commands,
+        job_state,
+        ctx.log_sender,
+        result,
+    )
+    .await;
 
     let _ = std::fs::remove_file(&script_file);
     result
@@ -1147,7 +1139,7 @@ async fn run_composite_pre_inner(
         };
         let result = run_nested_pre(ctx, &scope, sub_step, uses, job_state, depth).await;
         let conclusion = conclusion_of(result, ctx.log_sender).await;
-        take_sub_step_file_commands(job_state, ctx.workspace, &sub_step.key);
+        take_sub_step_file_commands(job_state, &sub_step.key);
         status = status.merge(conclusion);
     }
 
@@ -1311,7 +1303,7 @@ async fn run_composite_post_inner(
             }
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
-        take_sub_step_file_commands(job_state, ctx.workspace, state_key(&post.step));
+        take_sub_step_file_commands(job_state, state_key(&post.step));
         let expression_context =
             ExprContext::new(&post.env, job_state, ctx.job.failed, ctx.job.is_cancelled())
                 .with_env_values(post.step.environment.as_ref())

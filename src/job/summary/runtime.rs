@@ -1,8 +1,6 @@
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
@@ -11,7 +9,6 @@ use crate::job::JobClient;
 use crate::job::logs::LogSender;
 use crate::job::masker::SecretMasker;
 use crate::job::schema::Plan;
-use crate::job::workspace::Workspace;
 
 #[derive(Clone)]
 pub(crate) struct Publisher {
@@ -73,52 +70,30 @@ impl Publisher {
 }
 
 pub(crate) struct Scope {
-    publisher: Publisher,
+    publisher: Option<Publisher>,
     step_id: String,
     masks: SecretMasker,
     files: Files,
 }
 
 impl Scope {
-    pub(crate) async fn begin(
+    pub(crate) fn new(
         publisher: Option<&Publisher>,
         masks: &SecretMasker,
-        workspace: &Workspace,
-        environment: &mut HashMap<String, String>,
         step_id: &str,
-        in_container: bool,
-    ) -> Result<Option<Self>> {
-        let Some(publisher) = publisher else {
-            return Ok(None);
-        };
-        let name = format!("step_summary_{}", uuid::Uuid::new_v4());
-        let path = workspace
-            .step_summary_file()
-            .parent()
-            .context("summary command file has no parent")?
-            .join(&name);
-        tokio::fs::write(&path, b"")
-            .await
-            .context("creating step summary command file")?;
-        environment.insert(
-            "GITHUB_STEP_SUMMARY".into(),
-            if in_container {
-                format!("/github/workflow/{name}")
-            } else {
-                path.to_string_lossy().into_owned()
-            },
-        );
+        path: PathBuf,
+    ) -> Self {
         let mut scrubbed = path.as_os_str().to_os_string();
         scrubbed.push("-scrubbed");
-        Ok(Some(Self {
-            publisher: publisher.clone(),
-            step_id: step_id.to_string(),
+        Self {
+            publisher: publisher.cloned(),
+            step_id: step_id.into(),
             masks: masks.clone(),
             files: Files {
                 original: path,
                 scrubbed: scrubbed.into(),
             },
-        }))
+        }
     }
 
     pub(crate) async fn complete(scope: Option<Self>, sender: &LogSender) {
@@ -130,12 +105,16 @@ impl Scope {
         let result = tokio::task::spawn_blocking(move || super::prepare(&path, &masks)).await;
         match result {
             Ok(Ok(Some(bytes))) => {
+                let Some(publisher) = scope.publisher else {
+                    scope.files.clean().await;
+                    return;
+                };
                 let upload = Upload {
                     step_id: scope.step_id,
                     bytes,
                     files: scope.files,
                 };
-                if let Err(error) = scope.publisher.sender.send(upload) {
+                if let Err(error) = publisher.sender.send(upload) {
                     warn!("summary uploader stopped before accepting an upload");
                     error.0.files.clean().await;
                 }

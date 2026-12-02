@@ -388,14 +388,10 @@ impl OutputProcessor {
             job_state.path_prepends.push(path);
         }
         for (key, value) in self.output_buf.lock().await.drain(..) {
-            job_state.outputs.insert(key, value);
+            job_state.set_output(key, value);
         }
         for (key, value) in self.state_buf.lock().await.drain(..) {
-            job_state
-                .action_states
-                .entry(String::new())
-                .or_default()
-                .insert(key, value);
+            job_state.save_action_state("", key, value);
         }
     }
 }

@@ -1,0 +1,28 @@
+{
+  "source": "https://github.com/actions/runner/blob/d1eb12d4b115c301201de27d667284e1a80f2ab5/src/Runner.Worker/ExecutionContext.cs#L700",
+  "cases": [
+    {
+      "name": "",
+      "expected": {
+        "ok": false,
+        "error": "ArgumentNullException",
+        "message": "Value cannot be null. (Parameter 'name')"
+      }
+    },
+    {
+      "name": null,
+      "expected": {
+        "ok": false,
+        "error": "ArgumentNullException",
+        "message": "Value cannot be null. (Parameter 'name')"
+      }
+    },
+    {
+      "name": "valid",
+      "expected": {
+        "ok": true,
+        "result": null
+      }
+    }
+  ]
+}

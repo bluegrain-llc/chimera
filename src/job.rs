@@ -6,6 +6,7 @@ mod env_file;
 mod environment;
 pub mod execute;
 pub mod expression;
+mod file_commands;
 pub mod issues;
 pub mod live_feed;
 pub mod logs;
