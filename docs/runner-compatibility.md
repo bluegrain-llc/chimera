@@ -27,6 +27,10 @@ head, and checks out that exact commit inside the fixtures. Test the Chimera
 build made from that commit. Both runs receive identical inputs except their
 runner labels, engine identity, and workflow run IDs.
 
+The lifecycle probe is a remote action pinned to its initial fixture commit.
+The reference runner does not execute `pre` for local actions, so a local probe
+would not test all three action stages.
+
 ```bash
 python3 tools/runner_compat.py run \
   --repo bluegrain-llc/chimera --ref main \

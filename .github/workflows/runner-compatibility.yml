@@ -56,7 +56,7 @@ jobs:
           persist-credentials: false
       - name: Lifecycle
         id: lifecycle
-        uses: ./.github/actions/compat-lifecycle
+        uses: bluegrain-llc/chimera/.github/actions/compat-lifecycle@2e015333d0dcc184e1031ed35d01a5eeae31215a
       - name: Record expressions and hashes
         env:
           MIXED_EQUAL: ${{ null == 0 }}
@@ -158,7 +158,7 @@ jobs:
           ref: ${{ inputs.fixture_sha }}
           persist-credentials: false
       - name: Lifecycle that fails cleanup
-        uses: ./.github/actions/compat-lifecycle
+        uses: bluegrain-llc/chimera/.github/actions/compat-lifecycle@2e015333d0dcc184e1031ed35d01a5eeae31215a
         with:
           fail_post: 'true'
 
@@ -200,7 +200,7 @@ jobs:
           ref: ${{ inputs.fixture_sha }}
           persist-credentials: false
       - name: Alpine Node lifecycle
-        uses: ./.github/actions/compat-lifecycle
+        uses: bluegrain-llc/chimera/.github/actions/compat-lifecycle@2e015333d0dcc184e1031ed35d01a5eeae31215a
         with:
           fail_post: alpine
 
