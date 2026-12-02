@@ -1,0 +1,12 @@
+name: Compatibility composite summaries
+description: Isolate embedded scripts and Node action lifecycle summaries
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: echo '## Summary composite first' > "$GITHUB_STEP_SUMMARY"
+    - uses: bluegrain-llc/chimera/.github/actions/compat-summary@6fb0d1e0fcc83cb820d6b2561b59f84d7609c067
+      with:
+        marker: nested
+    - shell: bash
+      run: echo '## Summary composite last' > "$GITHUB_STEP_SUMMARY"
