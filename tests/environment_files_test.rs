@@ -324,6 +324,47 @@ async fn top_level_pre_and_post_outputs_do_not_leak_into_main_step_contexts() {
 }
 
 #[tokio::test]
+async fn empty_env_name_fails_after_global_assignment_without_exposing_an_expression_value() {
+    let env = TestEnv::setup().await;
+    let mut write = script_step(
+        "write",
+        r#"printf '=accepted\nAFTER_EMPTY=lost\n' > "$GITHUB_ENV""#,
+    );
+    write["continueOnError"] = true.into();
+    let manifest = manifest_with_steps(
+        vec![
+            write,
+            script_step(
+                "check",
+                r#"
+        test -z '${{ env[''] }}'
+        test -z "${AFTER_EMPTY-}"
+        python3 -c 'import os; assert "" not in os.environ'
+    "#,
+            ),
+        ],
+        &env.mock_server.uri(),
+    );
+
+    let result = env
+        .run_result_with_cancel(&manifest, JobCancel::new())
+        .await
+        .unwrap();
+
+    assert_eq!(
+        result.conclusion,
+        JobConclusion::Succeeded,
+        "{}",
+        serde_json::to_string(&result.step_results).unwrap()
+    );
+    assert_eq!(result.step_results[0].annotations.len(), 2);
+    assert_eq!(
+        result.step_results[0].annotations[1].message,
+        "Value cannot be null. (Parameter 'name')"
+    );
+}
+
+#[tokio::test]
 #[ignore]
 async fn container_handlers_remap_fresh_files_and_apply_processing_failures() {
     use chimera::docker::container::JobContainerSpec;
@@ -433,21 +474,21 @@ printf 'FROM_SCRIPT=kept\ninvalid script\n' > "$GITHUB_ENV"
     let mut resources = setup_docker(&env.tmp, &env.workspace, Some(&spec), &[]).await;
 
     let result = env.run_with_docker(&manifest, &resources).await;
-    resources.cleanup().await;
-
-    assert_eq!(result.unwrap().0, JobConclusion::Succeeded);
-    assert!(
-        env.workspace
-            .workspace_dir()
-            .join("container-node-post")
-            .exists()
-    );
+    let post_ran = env
+        .workspace
+        .workspace_dir()
+        .join("container-node-post")
+        .exists();
     let paths = std::fs::read_to_string(
         env.workspace
             .workspace_dir()
             .join("container-file-identities"),
-    )
-    .unwrap();
+    );
+    resources.cleanup().await;
+
+    assert_eq!(result.unwrap().0, JobConclusion::Succeeded);
+    assert!(post_ran);
+    let paths = paths.unwrap();
     let paths: Vec<_> = paths.lines().collect();
     assert_eq!(paths.len(), 30);
     assert_eq!(

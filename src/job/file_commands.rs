@@ -10,6 +10,8 @@ use super::logs::LogSender;
 use super::summary::runtime::Scope as SummaryScope;
 use super::workspace::Workspace;
 
+const EMPTY_NAME_ERROR: &str = "Value cannot be null. (Parameter 'name')";
+
 #[derive(Clone, Copy)]
 enum Kind {
     Path,
@@ -49,7 +51,12 @@ fn read(kind: Kind, path: &Path) -> Parsed {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return parsed,
         Err(error) => {
-            parsed.error = Some(error.to_string());
+            parsed.error = Some(match error.kind() {
+                std::io::ErrorKind::IsADirectory | std::io::ErrorKind::PermissionDenied => {
+                    format!("Access to the path '{}' is denied.", path.display())
+                }
+                _ => error.to_string(),
+            });
             return parsed;
         }
     };
@@ -175,7 +182,7 @@ impl Scope {
                     let mut error = command.error;
                     for (key, value) in command.values {
                         if matches!(command.kind, Kind::Output) && key.is_empty() {
-                            error = Some("Value cannot be null. (Parameter 'name')".into());
+                            error = Some(EMPTY_NAME_ERROR.into());
                             break;
                         }
                         match command.kind {
@@ -191,7 +198,12 @@ impl Scope {
                                     .await;
                             }
                             Kind::Env => {
+                                let invalid_name = key.is_empty();
                                 job_state.env.insert(key, value);
+                                if invalid_name {
+                                    error = Some(EMPTY_NAME_ERROR.into());
+                                    break;
+                                }
                             }
                             Kind::State => {
                                 job_state.save_action_state(&self.state_key, key, value);
