@@ -62,16 +62,23 @@ def main(mode):
         write('GITHUB_OUTPUT', 'before=kept\n=value\nafter=lost\n')
     elif mode == 'restricted':
         write('GITHUB_ENV', 'NODE_OPTIONS=--invalid\nnode_options=--invalid\nFILE_ALLOWED=kept\n')
+    elif mode == 'empty-env':
+        write('GITHUB_ENV', '=accepted\nAFTER_EMPTY=lost\n')
+    elif mode == 'unicode-path':
+        write('GITHUB_PATH', '/compat-café\n/compat-cafe\u0301\n/compat-ab\n/compat-a\u00adb\n/compat-a\u200bb\n')
     elif mode == 'check':
         time.sleep(0.4)
         assert os.environ['BEFORE_ERROR'] == 'kept' and 'AFTER_ERROR' not in os.environ
         assert os.environ['FILE_ALLOWED'] == 'kept'
+        assert os.environ['EXPR_EMPTY'] == '' and 'AFTER_EMPTY' not in os.environ
+        assert os.environ['PATH'].split(':')[:2] == ['/compat-a\u200bb', '/compat-cafe\u0301']
         assert os.environ['COMPOSITE_FILE_VALUE'] == 'kept'
         assert not any(name in os.environ for name in ('STALE','NODE_OPTIONS','node_options'))
+        assert not any(name.startswith('__') for name in json.loads(os.environ['PUBLIC_CONTEXT']))
         values = json.loads(os.environ['FILE_RESULTS'])
         assert values == {'env':['failure','success'], 'output':['failure','success','kept',''],
                           'state':['failure','success'], 'empty':['failure','success','kept',''],
-                          'node':['failure','success','last',''], 'nested':['failure','success']}, values
+                          'node':['failure','success','last',''], 'nested':['failure','success'], 'empty_env':['failure','success']}, values
     elif mode == 'composite':
         write('GITHUB_ENV', 'COMPOSITE_FILE_VALUE=kept\ninvalid composite file\n')
     elif mode == 'directory':

@@ -139,6 +139,12 @@ missing/directory files, detached stale writers, and standalone/embedded Node
 pre/main/post handlers. The independent file-command validator checks expected
 step/job conclusions and diagnostic messages; runner equality alone is insufficient.
 Optional Docker fixtures verify file-command propagation into a job container.
+PATH duplicate removal uses ICU4X collation with the worker's `system.culture`,
+falling back to the process locale. Native processor fixtures cover canonical
+Unicode, ignorable characters, and seven cultures, including Thai space handling
+and Japanese width handling. Private/generated step contexts publish neither
+outputs nor outcomes. C# fixtures call the real native file manager and context
+methods; none run in production.
 Local Rust integration tests cover scripts, Node actions, Docker actions, and
 composite scripts inside a job container, with Docker cases gated in hosted CI.
 

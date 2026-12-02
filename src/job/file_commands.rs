@@ -49,7 +49,14 @@ fn read(kind: Kind, path: &Path) -> Parsed {
     }
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return parsed,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return parsed;
+        }
         Err(error) => {
             parsed.error = Some(match error.kind() {
                 std::io::ErrorKind::IsADirectory | std::io::ErrorKind::PermissionDenied => {
@@ -187,8 +194,10 @@ impl Scope {
                         }
                         match command.kind {
                             Kind::Path => {
-                                job_state.path_prepends.retain(|path| path != &value);
-                                job_state.path_prepends.push(value);
+                                if let Err(failure) = job_state.prepend_path(value) {
+                                    error = Some(failure.to_string());
+                                    break;
+                                }
                             }
                             Kind::Env
                                 if super::expression::eq_ignore_case(&key, "NODE_OPTIONS") =>
@@ -253,3 +262,7 @@ async fn remove(path: &Path) {
         warn!(error = %error, "removing a file command file failed");
     }
 }
+
+#[cfg(test)]
+#[path = "file_commands_test.rs"]
+mod file_commands_test;

@@ -365,6 +365,77 @@ async fn empty_env_name_fails_after_global_assignment_without_exposing_an_expres
 }
 
 #[tokio::test]
+async fn private_and_unnamed_step_contexts_do_not_publish_outputs_or_results() {
+    let env = TestEnv::setup().await;
+    let mut steps = Vec::new();
+    for (id, name) in [
+        ("generated", Some("__run_1")),
+        ("empty", Some("")),
+        ("unnamed", None),
+    ] {
+        let mut step = script_step(
+            id,
+            r#"echo hidden=value > "$GITHUB_OUTPUT"; echo PRIVATE_ENV=propagated > "$GITHUB_ENV""#,
+        );
+        step["contextName"] = name
+            .map(serde_json::Value::from)
+            .unwrap_or(serde_json::Value::Null);
+        steps.push(step);
+    }
+    steps.push(script_step(
+        "check",
+        r#"test '${{ toJSON(steps) }}' = '{}'; test "$PRIVATE_ENV" = propagated"#,
+    ));
+    let manifest = manifest_with_steps(steps, &env.mock_server.uri());
+
+    let result = env.run(&manifest).await.unwrap();
+
+    assert_eq!(result.0, JobConclusion::Succeeded);
+}
+
+#[tokio::test]
+async fn path_file_and_legacy_commands_use_the_job_culture_for_deduplication() {
+    for (culture, expected) in [("en-US", "/ab:/a b"), ("th-TH", "/ab")] {
+        let env = TestEnv::setup().await;
+        let mut manifest = manifest_with_steps(
+            vec![
+                script_step("write", r#"printf '/a b\n/ab\n' > "$GITHUB_PATH""#),
+                script_step(
+                    "check",
+                    &format!(
+                        r#"python3 -c 'import os; assert os.environ["PATH"].startswith("{expected}:")'
+            echo '::add-path::/a b'"#
+                    ),
+                ),
+                script_step(
+                    "check_legacy",
+                    &format!(
+                        r#"python3 -c 'import os; assert os.environ["PATH"].startswith("{}:")'"#,
+                        if culture == "th-TH" {
+                            "/a b"
+                        } else {
+                            "/a b:/ab"
+                        }
+                    ),
+                ),
+            ],
+            &env.mock_server.uri(),
+        );
+        manifest.variables.insert(
+            "SYSTEM.CULTURE".into(),
+            serde_json::from_value(serde_json::json!({"value":culture,"isSecret":false})).unwrap(),
+        );
+        manifest
+            .environment
+            .insert("ACTIONS_ALLOW_UNSECURE_COMMANDS".into(), "true".into());
+
+        let result = env.run(&manifest).await.unwrap();
+
+        assert_eq!(result.0, JobConclusion::Succeeded, "{culture}");
+    }
+}
+
+#[tokio::test]
 #[ignore]
 async fn container_handlers_remap_fresh_files_and_apply_processing_failures() {
     use chimera::docker::container::JobContainerSpec;

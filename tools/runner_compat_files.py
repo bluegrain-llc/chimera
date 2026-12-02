@@ -1,7 +1,7 @@
 """Validate file-command behavior against fixed expectations, independently of equality."""
 
 MODES = ('prepare','valid','check-valid','malformed-env','malformed-output',
-         'malformed-state','empty-output','restricted','composite','check','directory','missing','cleanup')
+         'malformed-state','empty-output','empty-env','unicode-path','restricted','composite','check','directory','missing','cleanup')
 OBSERVATIONS = {'files-' + mode for mode in MODES} | {
     'files-node-' + marker + '-' + stage
     for marker in ('standalone','nested') for stage in ('pre','main','post')
@@ -10,7 +10,8 @@ PRIMARY = "Unable to process file command '{}' successfully."
 BLOCKED = "Can't store NODE_OPTIONS output parameter using '$GITHUB_ENV' command."
 DETAILS = ("Invalid format 'invalid environment line'", 'Invalid value. EOF marker missing new line.',
            "Invalid format 'invalid state line'", "Value cannot be null. (Parameter 'name')",
-           "Invalid format 'invalid lifecycle state'", "Invalid format 'invalid composite file'")
+           "Invalid format 'invalid lifecycle state'", "Invalid format 'invalid composite file'",
+           "Value cannot be null. (Parameter 'name')")
 
 
 class FileValidationError(ValueError):
@@ -34,15 +35,18 @@ def validate(snapshot):
                 raise FileValidationError('File-command step conclusion differs: ' + step['name'])
     errors = [item['message'] for item in jobs['file-commands']['annotations']
               if item['annotation_level'] == 'failure']
-    expected = [PRIMARY.format(kind) for kind in ('env','env','state','state','output','output')]
+    expected = [PRIMARY.format(kind) for kind in ('env','env','env','state','state','output','output')]
     expected += [BLOCKED, BLOCKED, *DETAILS]
     if sorted(errors) != sorted(expected):
         raise FileValidationError('File-command processing annotations differ')
     directory_errors = [item['message'] for item in jobs['file-command-io (directory)']['annotations']
                         if item['annotation_level'] == 'failure']
-    if len(directory_errors) != 2 or directory_errors.count(PRIMARY.format('env')) != 1:
+    if (len(directory_errors) != 2 or directory_errors.count(PRIMARY.format('env')) != 1 or
+            sum(message.startswith("Access to the path '") and message.endswith("' is denied.")
+                for message in directory_errors) != 1):
         raise FileValidationError('Directory command file needs primary and detail annotations')
-    if jobs['file-command-io (missing)']['annotations']:
+    if any(item['annotation_level'] == 'failure'
+           for item in jobs['file-command-io (missing)']['annotations']):
         raise FileValidationError('Missing command files must be ignored')
     if observations.get('suite', {}).get('containers'):
         if (observations.get('files-docker') is not True or observations.get('files-container') is not True or

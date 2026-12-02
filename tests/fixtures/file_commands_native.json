@@ -1,0 +1,905 @@
+{
+  "source": "https://github.com/actions/runner/blob/d1eb12d4b115c301201de27d667284e1a80f2ab5/src/Runner.Worker/FileCommandManager.cs",
+  "reference": "Runner.Worker2.338.2/.NET8.0.33; Linux; CurrentCulture set per input case (default invariant)",
+  "cases": [
+    {
+      "name": "empty",
+      "input": {
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "valid",
+      "input": {
+        "env": "ENV=kept\n",
+        "state": "state=kept\n",
+        "output": "value=kept\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "ENV": "kept"
+        },
+        "expressionEnv": {
+          "ENV": "kept"
+        },
+        "state": {
+          "state": "kept"
+        },
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "value": "kept"
+            }
+          }
+        },
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "node-options",
+      "input": {
+        "env": "NODE_OPTIONS=bad\nnode_options=bad\nALLOWED=kept\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "ALLOWED": "kept"
+        },
+        "expressionEnv": {
+          "ALLOWED": "kept"
+        },
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Can't store NODE_OPTIONS output parameter using '$GITHUB_ENV' command."
+          },
+          {
+            "type": "Error",
+            "message": "Can't store NODE_OPTIONS output parameter using '$GITHUB_ENV' command."
+          }
+        ],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "env-partial",
+      "input": {
+        "env": "before=kept\ninvalid env\nafter=lost\n",
+        "output": "value=kept\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "before": "kept"
+        },
+        "expressionEnv": {
+          "before": "kept"
+        },
+        "state": {},
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "value": "kept"
+            }
+          }
+        },
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'env' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Invalid format 'invalid env'"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "state-partial",
+      "input": {
+        "state": "before=kept\ninvalid state\nafter=lost\n",
+        "output": "value=kept\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {
+          "before": "kept"
+        },
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "value": "kept"
+            }
+          }
+        },
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'state' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Invalid format 'invalid state'"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "output-partial",
+      "input": {
+        "output": "before=kept\ninvalid output\nafter=lost\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "before": "kept"
+            }
+          }
+        },
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'output' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Invalid format 'invalid output'"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "output-empty",
+      "input": {
+        "output": "before=kept\n=value\nafter=lost\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "before": "kept"
+            }
+          }
+        },
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'output' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Value cannot be null. (Parameter 'name')"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "empty-env-state",
+      "input": {
+        "env": "=accepted\n",
+        "state": "=accepted\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "": "accepted"
+        },
+        "expressionEnv": {},
+        "state": {
+          "": "accepted"
+        },
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'env' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Value cannot be null. (Parameter 'name')"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "case-state-output",
+      "input": {
+        "state": "key=first\nKEY=last\n",
+        "output": "key=first\nKEY=last\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {
+          "key": "last"
+        },
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "key": "last"
+            }
+          }
+        },
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "embedded-state",
+      "input": {
+        "state": "key=first\nKEY=last\n",
+        "embedded": true,
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {
+          "22222222-2222-2222-2222-222222222222": {
+            "key": "last"
+          }
+        },
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "unnamed-output",
+      "input": {
+        "output": "value=ignored\n",
+        "contextName": "",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "generated-output",
+      "input": {
+        "output": "value=ignored\n",
+        "contextName": "__run",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "unnamed-empty-output",
+      "input": {
+        "output": "=invalid\n",
+        "contextName": "",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'output' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Value cannot be null. (Parameter 'name')"
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "path-lines",
+      "input": {
+        "path": "/one\r\n/two\r/one\n",
+        "initialPaths": [
+          "/two",
+          "/three"
+        ],
+        "culture": ""
+      },
+      "expected": {
+        "paths": [
+          "/three",
+          "/two",
+          "/one"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-case",
+      "input": {
+        "path": "/A\n/a\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [
+          "/A",
+          "/a"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-directory",
+      "input": {
+        "path": {
+          "mode": "directory"
+        },
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "env-directory",
+      "input": {
+        "env": {
+          "mode": "directory"
+        },
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'env' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Access to the path '<ROOT>/set_env_test' is denied."
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "state-directory",
+      "input": {
+        "state": {
+          "mode": "directory"
+        },
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'state' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Access to the path '<ROOT>/save_state_test' is denied."
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "output-directory",
+      "input": {
+        "output": {
+          "mode": "directory"
+        },
+        "culture": ""
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Unable to process file command 'output' successfully."
+          },
+          {
+            "type": "Error",
+            "message": "Access to the path '<ROOT>/set_output_test' is denied."
+          }
+        ],
+        "commandResult": "Failed"
+      }
+    },
+    {
+      "name": "path-unicode-composition",
+      "input": {
+        "path": "/é\n/é\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [
+          "/é"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-invisible",
+      "input": {
+        "path": "/ab\n/a­b\n/a​b\n",
+        "culture": ""
+      },
+      "expected": {
+        "paths": [
+          "/a​b"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "context-__run-finalization",
+      "input": {
+        "culture": "",
+        "contextName": "__run",
+        "finalize": true,
+        "output": "value=kept\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "context--finalization",
+      "input": {
+        "culture": "",
+        "contextName": "",
+        "finalize": true,
+        "output": "value=kept\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "context-None-finalization",
+      "input": {
+        "culture": "",
+        "contextName": null,
+        "finalize": true,
+        "output": "value=kept\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "context-step-finalization",
+      "input": {
+        "culture": "",
+        "contextName": "step",
+        "finalize": true,
+        "output": "value=kept\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "value": "kept"
+            },
+            "outcome": "failure",
+            "conclusion": "success"
+          }
+        },
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "context-null-output",
+      "input": {
+        "culture": "",
+        "contextName": null,
+        "output": "value=ignored\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-root-equivalences",
+      "input": {
+        "culture": "",
+        "path": "/Å\n/Å\n/Å\n/가\n/가\n/ab\n/a͏b\n/a️b\n/a‍b\n/A\n/Ａ\n/æ\n/ae\n"
+      },
+      "expected": {
+        "paths": [
+          "/Å",
+          "/가",
+          "/a‍b",
+          "/A",
+          "/Ａ",
+          "/æ",
+          "/ae"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-en-US",
+      "input": {
+        "culture": "en-US",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-de-DE",
+      "input": {
+        "culture": "de-DE",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-fr-FR",
+      "input": {
+        "culture": "fr-FR",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-sv-SE",
+      "input": {
+        "culture": "sv-SE",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-tr-TR",
+      "input": {
+        "culture": "tr-TR",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-th-TH",
+      "input": {
+        "culture": "th-TH",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/カ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "path-culture-ja-JP",
+      "input": {
+        "culture": "ja-JP",
+        "path": "/é\n/é\n/a b\n/ab\n/a­b\n/กเ\n/เก\n/I\n/ı\n/i\n/İ\n/カ\n/ｶ\n"
+      },
+      "expected": {
+        "paths": [
+          "/é",
+          "/a b",
+          "/a­b",
+          "/เก",
+          "/I",
+          "/ı",
+          "/i",
+          "/İ",
+          "/ｶ"
+        ],
+        "env": {},
+        "expressionEnv": {},
+        "state": {},
+        "embeddedState": {},
+        "steps": {},
+        "issues": [],
+        "commandResult": null
+      }
+    },
+    {
+      "name": "unicode-env-state-output-names",
+      "input": {
+        "culture": "",
+        "env": "node_optıons=accepted\nnode_optİons=accepted\n",
+        "state": "å=first\nÅ=last\nß=first\nss=second\n",
+        "output": "å=first\nÅ=last\nß=first\nss=second\n"
+      },
+      "expected": {
+        "paths": [],
+        "env": {
+          "node_optıons": "accepted",
+          "node_optİons": "accepted"
+        },
+        "expressionEnv": {
+          "node_optıons": "accepted",
+          "node_optİons": "accepted"
+        },
+        "state": {
+          "å": "last",
+          "ß": "first",
+          "ss": "second"
+        },
+        "embeddedState": {},
+        "steps": {
+          "step": {
+            "outputs": {
+              "å": "last",
+              "ß": "first",
+              "ss": "second"
+            }
+          }
+        },
+        "issues": [],
+        "commandResult": null
+      }
+    }
+  ]
+}

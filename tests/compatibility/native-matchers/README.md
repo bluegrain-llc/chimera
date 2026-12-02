@@ -43,3 +43,9 @@ the parser in the C# helper.
 
 Output-name fixtures invoke ExecutionContext.SetOutput directly to verify empty
 name validation before the native context-name guard.
+
+File-command fixtures run the real FileCommandManager.ProcessFiles with its path,
+environment, state and output extensions. A proxy records issues and command
+results, while a real ExecutionContext handles environment and output contexts.
+Summary processing is checked separately above. These cases retain partial
+assignments, empty-name failures, directory errors and Unicode PATH comparisons.

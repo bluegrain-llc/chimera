@@ -67,6 +67,7 @@ pub struct JobState {
     pub deprecate_output_commands: bool,
     pub env: HashMap<String, String>,
     pub path_prepends: Vec<String>,
+    path_comparison: Option<super::path::PathComparison>,
     pub outputs: HashMap<String, String>,
     pub masks: SecretMasker,
     /// Per-action state for pre→post transfer via SaveState workflow command.
@@ -116,6 +117,7 @@ impl JobState {
             deprecate_output_commands: false,
             env: HashMap::new(),
             path_prepends: Vec::new(),
+            path_comparison: None,
             outputs: HashMap::new(),
             masks,
             action_states: HashMap::new(),
@@ -130,6 +132,25 @@ impl JobState {
             default_shell: None,
             debug_enabled,
         }
+    }
+
+    pub(crate) fn set_path_culture(&mut self, culture: Option<&str>) -> Result<()> {
+        self.path_comparison = Some(super::path::PathComparison::new(culture)?);
+        Ok(())
+    }
+
+    pub(crate) fn prepend_path(&mut self, path: String) -> Result<()> {
+        if self.path_comparison.is_none() {
+            self.path_comparison = Some(super::path::PathComparison::new(None)?);
+        }
+        let comparison = self
+            .path_comparison
+            .as_ref()
+            .context("PATH comparison is uninitialized")?;
+        self.path_prepends
+            .retain(|previous| !comparison.equals(previous, &path));
+        self.path_prepends.push(path);
+        Ok(())
     }
 
     pub(crate) fn set_output(&mut self, name: String, value: String) {
@@ -879,6 +900,13 @@ pub async fn run_all_steps(
     add_job_secrets(&masks, manifest, &secrets);
 
     let mut job_state = JobState::new(masks.clone(), secrets, manifest.context_data.clone());
+    let culture = manifest
+        .variables
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("system.culture"))
+        .map(|(_, value)| value.value.as_str());
+    job_state.set_path_culture(culture)?;
+
     job_state.issue_context = super::issues::IssueContext {
         workspace: workspace.workspace_dir().to_path_buf(),
         repository: manifest
@@ -1247,16 +1275,21 @@ pub async fn run_all_steps(
 
         // Save this step's outputs for `steps.<id>.outputs.<name>` resolution.
         // Always take() to prevent outputs from bleeding into subsequent steps.
-        let step_key = step.context_name.as_deref().unwrap_or(&step.id);
+        let context_name = step
+            .context_name
+            .as_deref()
+            .filter(|name| !name.is_empty() && !name.starts_with("__"));
         let step_outs = std::mem::take(&mut job_state.outputs);
-        if !step_outs.is_empty() && !step_key.starts_with("__") {
+        if !step_outs.is_empty()
+            && let Some(step_key) = context_name
+        {
             job_state
                 .step_outputs
                 .insert(step_key.to_string(), step_outs);
         }
 
         // Save outcome/conclusion for `steps.<id>.outcome` / `steps.<id>.conclusion`
-        if let Some(ctx_name) = step.context_name.as_deref() {
+        if let Some(ctx_name) = context_name {
             let effective_conclusion = if result_conclusion == ResultsConclusion::Success {
                 StepConclusion::Succeeded
             } else {

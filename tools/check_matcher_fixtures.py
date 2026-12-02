@@ -101,6 +101,12 @@ def check_fixtures(command):
         if response != case["expected"]:
             raise RuntimeError(f"Native output name validation changed: {response}")
     counts["output_name"] = len(output_cases)
+    command_cases = json.loads((ROOT / "tests/fixtures/file_commands_native.json").read_text())["cases"]
+    responses = invoke(command, [{"op":"fileCommands", **case["input"]} for case in command_cases])
+    for case, response in zip(command_cases, responses):
+        if response != {"ok":True, "result":case["expected"]}:
+            raise RuntimeError(f"Native file command processing changed: {case['name']}; observed: {response}")
+    counts["file_commands"] = len(command_cases)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")

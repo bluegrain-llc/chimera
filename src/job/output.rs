@@ -384,8 +384,12 @@ impl OutputProcessor {
             job_state.env.insert(key, value);
         }
         for path in self.path_buf.lock().await.drain(..) {
-            job_state.path_prepends.retain(|previous| previous != &path);
-            job_state.path_prepends.push(path);
+            if let Err(error) = job_state.prepend_path(path) {
+                self.command_failed.store(true, Ordering::Relaxed);
+                self.sender
+                    .error(format!("Unable to update PATH: {error:#}"))
+                    .await;
+            }
         }
         for (key, value) in self.output_buf.lock().await.drain(..) {
             job_state.set_output(key, value);

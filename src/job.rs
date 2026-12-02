@@ -15,6 +15,7 @@ pub mod masker;
 pub mod matchers;
 pub mod output;
 mod outputs;
+mod path;
 pub mod schema;
 pub mod shell;
 pub mod summary;

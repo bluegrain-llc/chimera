@@ -1045,6 +1045,12 @@ jobs:
         run: python3 tests/compatibility/environment_file_probe.py empty-output
       - name: Block NODE_OPTIONS without failing the step
         run: python3 tests/compatibility/environment_file_probe.py restricted
+      - name: Empty environment name
+        id: empty_env
+        continue-on-error: true
+        run: python3 tests/compatibility/environment_file_probe.py empty-env
+      - name: Unicode PATH deduplication
+        run: python3 tests/compatibility/environment_file_probe.py unicode-path
       - name: Node lifecycle command files
         id: node
         continue-on-error: true
@@ -1059,13 +1065,16 @@ jobs:
       - name: Check command results and isolation
         if: always()
         env:
+          EXPR_EMPTY: ${{ env[''] }}
+          PUBLIC_CONTEXT: ${{ toJSON(steps) }}
           FILE_RESULTS: >-
             {"env":["${{ steps.env.outcome }}","${{ steps.env.conclusion }}"],
             "output":["${{ steps.output.outcome }}","${{ steps.output.conclusion }}","${{ steps.output.outputs.before }}","${{ steps.output.outputs.after }}"],
             "state":["${{ steps.state.outcome }}","${{ steps.state.conclusion }}"],
             "empty":["${{ steps.empty.outcome }}","${{ steps.empty.conclusion }}","${{ steps.empty.outputs.before }}","${{ steps.empty.outputs.after }}"],
             "node":["${{ steps.node.outcome }}","${{ steps.node.conclusion }}","${{ steps.node.outputs.value }}","${{ steps.node.outputs.pre_only }}"],
-            "nested":["${{ steps.nested.outcome }}","${{ steps.nested.conclusion }}"]}
+            "nested":["${{ steps.nested.outcome }}","${{ steps.nested.conclusion }}"],
+            "empty_env":["${{ steps.empty_env.outcome }}","${{ steps.empty_env.conclusion }}"]}
         run: python3 tests/compatibility/environment_file_probe.py check
 
   file-command-io:

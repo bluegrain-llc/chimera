@@ -591,6 +591,16 @@
         "error": "Access to the path '<ROOT>/command' is denied.",
         "errorType": "UnauthorizedAccessException"
       }
+    },
+    {
+      "name": "parent-is-file",
+      "mode": "parent-file",
+      "text": "",
+      "expected": {
+        "pairs": [],
+        "error": null,
+        "errorType": null
+      }
     }
   ]
 }

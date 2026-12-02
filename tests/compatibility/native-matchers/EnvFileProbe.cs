@@ -15,7 +15,8 @@ public static class EnvFileProbe
             ((SummaryContextProxy)(object)context).Global=new GlobalContext();
             var file=Path.Combine(directory,"command");
             var mode=(string?)input["mode"];
-            if(mode=="directory") Directory.CreateDirectory(file);
+            if(mode=="parent-file") { File.WriteAllText(file,"not a directory"); file=Path.Combine(file,"command"); }
+            else if(mode=="directory") Directory.CreateDirectory(file);
             else if(mode!="missing") File.WriteAllBytes(file,Convert.FromBase64String((string)input["bytes"]!));
             var pairs=new List<object>();
             string? error=null;
