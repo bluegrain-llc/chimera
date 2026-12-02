@@ -48,7 +48,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":2,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -114,6 +114,58 @@ jobs:
           RESULT: ${{ needs.core.result }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"needs","value":{"release":os.environ["RELEASE"],"undeclared":json.loads(os.environ["ALL_OUTPUTS"]).get("version",""),"result":os.environ["RESULT"]}}))'
+
+  output-filtering:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      FINAL_VALUE: initial
+    outputs:
+      release: ${{ steps.first.outputs.version }}
+      second: ${{ steps.second.outputs.version }}
+      final_environment: ${{ env.FINAL_VALUE }}
+      literal_expression: ${{ '${{ unknownFunction() }}' }}
+      empty: ''
+      missing: ${{ steps.first.outputs.absent }}
+      secret: ${{ steps.first.outputs.sensitive }}
+    steps:
+      - name: Produce first step outputs
+        id: first
+        run: |
+          echo '::add-mask::output-secret-fixture'
+          echo 'version=first' >> "$GITHUB_OUTPUT"
+          echo 'sensitive=prefix-output-secret-fixture-tail' >> "$GITHUB_OUTPUT"
+          echo 'FINAL_VALUE=final' >> "$GITHUB_ENV"
+      - name: Produce colliding second step output
+        id: second
+        run: echo 'version=second' >> "$GITHUB_OUTPUT"
+
+  output-finalization-failure:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    outputs:
+      valid: must-not-be-partially-published
+      invalid: ${{ fromJSON(steps.value.outputs.invalid_json) }}
+    steps:
+      - name: Reach output finalization
+        id: value
+        run: |
+          echo 'invalid_json=not-json' >> "$GITHUB_OUTPUT"
+          echo 'CHIMERA_COMPAT_OBSERVATION={"case":"output-finalization-reached","value":true}'
+
+  output-results:
+    needs: [output-filtering, output-finalization-failure]
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record filtered outputs and finalization failure
+        env:
+          FILTERED: ${{ toJSON(needs.output-filtering.outputs) }}
+          FAILED_OUTPUTS: ${{ toJSON(needs.output-finalization-failure.outputs) }}
+          FAILED_RESULT: ${{ needs.output-finalization-failure.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"output-results","value":{"filtered":json.loads(os.environ["FILTERED"]),"failed_outputs":json.loads(os.environ["FAILED_OUTPUTS"]),"failed_result":os.environ["FAILED_RESULT"]}}))'
 
   matrix:
     strategy:

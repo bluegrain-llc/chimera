@@ -228,13 +228,16 @@ async fn step_env_vars_resolved() {
 #[tokio::test]
 async fn job_outputs_returned() {
     let env = TestEnv::setup().await;
-    let manifest = manifest_with_steps(
+    let mut manifest = manifest_with_steps(
         vec![script_step(
             "s1",
             r#"echo "greeting=hello from job" >> "$GITHUB_OUTPUT""#,
         )],
         &env.mock_server.uri(),
     );
+    manifest.job_outputs = Some(serde_json::json!({
+        "greeting": "${{ steps.s1.outputs.greeting }}"
+    }));
     let (conclusion, outputs) = env.run(&manifest).await.unwrap();
     assert_eq!(conclusion, JobConclusion::Succeeded);
     assert_eq!(outputs.get("greeting").unwrap(), "hello from job");

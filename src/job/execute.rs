@@ -1334,30 +1334,64 @@ pub async fn run_all_steps(
         }
     }
 
-    // Every step's sender is dropped by now, so this seals the job blob on the
-    // complete log rather than a partial one.
+    update_job_status(
+        &mut job_state.context_data,
+        job_failed,
+        job_cancelled || cancel.is_requested(),
+    );
+    let mut output_env = base_env.clone();
+    output_env.extend(job_state.env.clone());
+    let output_context = ExprContext::new(
+        &output_env,
+        &job_state,
+        job_failed,
+        job_cancelled || cancel.is_requested(),
+    );
+    let mut output_messages = Vec::new();
+    let mut job_outputs = match super::outputs::evaluate_job_outputs(
+        manifest.job_outputs.as_ref(),
+        &output_context,
+    ) {
+        Ok(outputs) => outputs,
+        Err(error) => {
+            job_failed = true;
+            output_messages.push(format!("##[error]Fail to evaluate job outputs: {error:#}"));
+            HashMap::new()
+        }
+    };
+    // Dependent jobs receive outputs unmasked, so like the official runner a
+    // secret-bearing output is dropped rather than handed on.
+    job_outputs.retain(|name, value| {
+        let reveals_secret = job_state.masks.reveals_secret(value);
+        if reveals_secret {
+            output_messages.push(format!(
+                "##[warning]Skip output '{name}' since it may contain secret."
+            ));
+        }
+        !value.is_empty() && !reveals_secret
+    });
+
+    for message in output_messages {
+        let content = job_state.masks.mask(&message);
+        warn!(message = %content, "job output finalization");
+        if let Some(sender) = &job_log_tx
+            && sender
+                .send(LogLine {
+                    timestamp: Utc::now(),
+                    content,
+                })
+                .await
+                .is_err()
+        {
+            warn!("job log channel closed before output finalization");
+        }
+    }
+
+    // Include finalization diagnostics before sealing the downloadable job log.
     drop(job_log_tx);
     if let Some(logger) = job_logger {
         logger.finish().await;
     }
-
-    // Reconstruct job-level outputs from all step outputs.
-    // The server uses these for `needs.X.outputs.Y` resolution in dependent jobs.
-    for step in &manifest.steps {
-        let key = step.context_name.as_deref().unwrap_or(&step.id);
-        if let Some(outs) = job_state.step_outputs.get(key) {
-            job_state.outputs.extend(outs.clone());
-        }
-    }
-    // Dependent jobs receive outputs unmasked, so like the official runner a
-    // secret-bearing output is dropped rather than handed on.
-    job_state.outputs.retain(|name, value| {
-        let reveals_secret = job_state.masks.reveals_secret(value);
-        if reveals_secret {
-            warn!(output = %name, "skipping job output that may contain a secret");
-        }
-        !reveals_secret
-    });
 
     // A cancel that arrives while only surviving steps run cancels no step, but
     // the job is still cancelled.
@@ -1368,7 +1402,7 @@ pub async fn run_all_steps(
     } else {
         JobConclusion::Succeeded
     };
-    Ok((conclusion, job_state.outputs.clone()))
+    Ok((conclusion, job_outputs))
 }
 
 /// Whether a step's `if:` still holds once the job is cancelled. Like the official

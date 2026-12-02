@@ -30,6 +30,10 @@ REQUIRED_OBSERVATIONS = {
     "matrix-one", "matrix-two", "reusable-input", "reusable-output",
     "malformed-file-cleanup",
 } | {f"lifecycle-{stage}-{failure}" for stage in ("pre", "main", "post") for failure in ("false", "true")}
+REQUIRED_BY_VERSION = {
+    1: REQUIRED_OBSERVATIONS,
+    2: REQUIRED_OBSERVATIONS | {"output-finalization-reached", "output-results"},
+}
 
 
 class CompatibilityError(Exception):
@@ -177,10 +181,13 @@ def compare(official, chimera, output):
         raise CompatibilityError("Snapshots must use identical fixture commits and repositories")
     for snapshot in (expected, actual):
         observations = snapshot.get("observations", {})
-        required = set(REQUIRED_OBSERVATIONS)
         suite = observations.get("suite", {})
         if not isinstance(suite, dict) or suite.get("fixture_sha") != snapshot["fixture_sha"]:
             raise CompatibilityError("Fixture input observation does not match the pinned commit")
+        version = suite.get("version", 1)
+        if version not in REQUIRED_BY_VERSION:
+            raise CompatibilityError(f"Unknown fixture suite version: {version}")
+        required = set(REQUIRED_BY_VERSION[version])
         if suite.get("live_services"):
             required.add("artifact-oidc")
         if suite.get("containers"):
@@ -193,6 +200,9 @@ def compare(official, chimera, output):
     for name, conclusion in {"core": "success", "post-failure": "failure", "malformed-file": "failure"}.items():
         if expected["jobs"].get(name, {}).get("conclusion") != conclusion:
             raise CompatibilityError(f"Official fixture {name} did not reach its expected {conclusion} conclusion")
+    if expected["observations"]["suite"].get("version", 1) >= 2:
+        if expected["jobs"].get("output-finalization-failure", {}).get("conclusion") != "failure":
+            raise CompatibilityError("Official output finalization failure fixture did not fail")
     keys = ["conclusion", "jobs", "observations"]
     left = {key: expected[key] for key in keys}
     right = {key: actual[key] for key in keys}

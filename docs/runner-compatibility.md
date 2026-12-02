@@ -90,6 +90,11 @@ use the runner's masking; treat the evidence directory as sensitive because a
 masking defect is itself under test. Fixture secrets are synthetic, and the
 fixtures never print runtime or OIDC tokens.
 
+Suite version 2 adds filtered/empty/secret outputs, colliding step-output names,
+literal expression-looking values, final environment evaluation, and an output
+expression failure observed by a dependent job. The comparator still accepts
+retained version 1 evidence using that version's required observations.
+
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
 expression types, collection equality, formatting, whole `vars`, file hashing and
 exclusions, lifecycle state and failed posts, environment-file propagation and
