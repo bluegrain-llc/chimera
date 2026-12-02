@@ -378,7 +378,7 @@ async fn unparsable_expression_in_step_env_fails_the_step() {
 }
 
 #[tokio::test]
-async fn failed_expression_in_step_env_with_continue_on_error_keeps_the_job_green() {
+async fn failed_expression_in_step_env_is_not_hidden_by_continue_on_error() {
     let env = TestEnv::setup().await;
     let mut step = script_step_env(
         "deploy",
@@ -390,7 +390,7 @@ async fn failed_expression_in_step_env_with_continue_on_error_keeps_the_job_gree
 
     let (conclusion, _) = env.run(&manifest).await.unwrap();
 
-    assert_eq!(conclusion, JobConclusion::Succeeded);
+    assert_eq!(conclusion, JobConclusion::Failed);
 }
 
 #[tokio::test]

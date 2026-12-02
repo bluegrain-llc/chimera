@@ -1,0 +1,12 @@
+name: compat-post-nested
+description: Observe nested cleanup conclusions
+inputs:
+  prefix:
+    description: Unique observation prefix
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/compat-post-inner
+      with:
+        prefix: ${{ inputs.prefix }}

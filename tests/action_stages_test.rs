@@ -231,6 +231,9 @@ async fn composite_action_runs_the_pre_steps_of_the_actions_it_uses() {
             "main beta undefined",
             "post beta undefined",
             "post alpha pre-alpha",
+            // The other alpha ran its pre, so it has cleanup even though its
+            // main condition was false.
+            "post alpha pre-alpha",
         ]
     );
 }

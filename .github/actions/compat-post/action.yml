@@ -1,0 +1,26 @@
+name: Post-action always() probe
+description: Observe cleanup ordering, state and job conclusions
+inputs:
+  marker:
+    description: Unique marker for this action invocation
+    required: true
+  fail_main:
+    description: Fail the main entry point
+    default: 'false'
+  fail_post:
+    description: Fail the cleanup entry point
+    default: 'false'
+  fail_pre:
+    description: Fail the pre entry point
+    default: 'false'
+  wait:
+    description: Wait for an external cancellation after saving state
+    default: 'false'
+  ready_id:
+    description: Retained cancellation comparison identity
+    default: ''
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

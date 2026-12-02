@@ -742,7 +742,7 @@ fn nested_action_step(
         inputs,
         condition: None,
         timeout_in_minutes: Some(Evaluable::Literal(timeout.as_secs() / 60)),
-        continue_on_error: None,
+        continue_on_error: Some(Evaluable::Literal(sub_step.continue_on_error)),
         order: 0,
         environment: (!own_env.is_empty()).then_some(own_env),
         context_name: Some(sub_step.key.clone()),
@@ -827,11 +827,16 @@ fn post_condition(metadata: &ActionMetadata) -> Option<String> {
 }
 
 fn register_post(job_state: &mut JobState, composite_key: &str, post: EmbeddedPost) {
-    job_state
+    let posts = job_state
         .embedded_posts
         .entry(composite_key.to_string())
-        .or_default()
-        .push(post);
+        .or_default();
+    if !posts
+        .iter()
+        .any(|registered| state_key(&registered.step) == state_key(&post.step))
+    {
+        posts.push(post);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1018,7 +1023,7 @@ async fn run_composite_pre_inner(
         let result = run_nested_pre(ctx, &scope, sub_step, uses, job_state, depth).await;
         let conclusion = conclusion_of(result, ctx.log_sender).await;
         take_sub_step_file_commands(job_state, ctx.workspace, &sub_step.key);
-        status = status.merge(conclusion);
+        status = status.merge(conclusion.after_continue_on_error(sub_step.continue_on_error));
     }
 
     job_state.step_outputs = caller_step_outputs;
@@ -1076,7 +1081,14 @@ async fn run_nested_pre(
         scope.step.environment.as_ref(),
     )?);
     let nested_step = nested_action_step(sub_step, uses, inputs, own_env, scope.step.timeout());
-    run_action(
+    if let Some(condition) = post_condition(&metadata) {
+        register_post(
+            job_state,
+            scope.key(),
+            EmbeddedPost::new(&nested_step, &action_dir, condition, &env),
+        );
+    }
+    let result = run_action(
         ctx,
         &action_dir,
         &metadata,
@@ -1087,7 +1099,19 @@ async fn run_nested_pre(
         &cancel_token,
         depth + 1,
     )
-    .await
+    .await;
+    if metadata.runs.is_composite()
+        && job_state
+            .embedded_posts
+            .contains_key(state_key(&nested_step))
+    {
+        register_post(
+            job_state,
+            scope.key(),
+            EmbeddedPost::new(&nested_step, &action_dir, "always()".into(), &env),
+        );
+    }
+    result
 }
 
 pub fn run_composite_post<'a>(
@@ -1131,7 +1155,7 @@ async fn run_composite_post_inner(
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
         take_sub_step_file_commands(job_state, ctx.workspace, state_key(&post.step));
-        status = status.merge(conclusion);
+        status = status.merge(conclusion.after_continue_on_error(post.step.continues_on_error()));
     }
     Ok(StepResult { conclusion: status })
 }

@@ -10,7 +10,7 @@ use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
 use super::JobClient;
 use super::action::composite::{self, CompositeContext, EmbeddedPost};
@@ -59,6 +59,7 @@ pub struct JobState {
     /// Post steps of actions used inside composite actions, keyed like
     /// `action_states` by the composite action whose post step runs them.
     pub embedded_posts: HashMap<String, Vec<EmbeddedPost>>,
+    pending_post_steps: Vec<(Step, Option<String>)>,
     /// Per-step outputs for `steps.<id>.outputs.<name>` expression resolution.
     pub step_outputs: HashMap<String, HashMap<String, String>>,
     /// Per-step outcome/conclusion for `steps.<id>.outcome` / `steps.<id>.conclusion`.
@@ -96,6 +97,7 @@ impl JobState {
             masks,
             action_states: HashMap::new(),
             embedded_posts: HashMap::new(),
+            pending_post_steps: Vec::new(),
             step_outputs: HashMap::new(),
             step_outcomes: HashMap::new(),
             secrets,
@@ -840,8 +842,6 @@ pub async fn run_all_steps(
     });
     let job_log_tx = job_logger.as_ref().map(JobLogger::sender);
 
-    let mut pending_post_steps: Vec<(Step, Option<String>)> = Vec::new();
-
     // --- Pre steps ---
     // Actions can define a `pre` entry point in their action.yml (e.g.
     // actions/checkout pre-checks the repository state). Pre steps run
@@ -881,7 +881,8 @@ pub async fn run_all_steps(
             update_job_status(&mut job_state.context_data, job_failed, job_cancelled);
             let condition_ctx = ExprContext::new(base_env, &job_state, job_failed, job_cancelled);
             trackers[tracker_idx].resolve_name(&condition_ctx);
-            let (pre_step, should_run) = plan_step(pre_step, &condition_ctx);
+            let pre_definition = pre_step;
+            let (pre_step, should_run) = plan_step(pre_definition, &condition_ctx);
             let pre_step = &pre_step;
             if matches!(should_run, Ok(false)) {
                 debug!(step = %pre_step.display_name, "skipping pre step (condition not met)");
@@ -928,13 +929,14 @@ pub async fn run_all_steps(
             )
             .await;
 
-            let (conclusion, result_conclusion) = match should_run {
+            let (_, result_conclusion) = match should_run {
                 Err(e) => fail_step(logger.sender(), &e).await,
                 Ok(_) => {
                     let step_token = cancel
                         .step_token(survives_cancel(pre_step, base_env, &job_state, job_failed));
                     execute_step(
                         pre_step,
+                        pre_definition,
                         ActionStage::Pre,
                         &mut job_state,
                         workspace,
@@ -994,15 +996,10 @@ pub async fn run_all_steps(
             }
             workspace.clear_step_files();
 
-            // Pre steps DO affect job conclusion (unlike post steps)
-            if conclusion == StepConclusion::Cancelled {
-                job_cancelled = true;
-            } else if conclusion == StepConclusion::Failed {
-                if pre_step.continues_on_error() {
-                    info!(step = %pre_step.display_name, "pre step failed but continue_on_error is set");
-                } else {
-                    job_failed = true;
-                }
+            match result_conclusion {
+                ResultsConclusion::Cancelled => job_cancelled = true,
+                ResultsConclusion::Failure => job_failed = true,
+                _ => {}
             }
         }
     }
@@ -1023,7 +1020,8 @@ pub async fn run_all_steps(
         update_job_status(&mut job_state.context_data, job_failed, job_cancelled);
         let condition_ctx = ExprContext::new(base_env, &job_state, job_failed, job_cancelled);
         trackers[idx].resolve_name(&condition_ctx);
-        let (step, should_run) = plan_step(step, &condition_ctx);
+        let step_definition = step;
+        let (step, should_run) = plan_step(step_definition, &condition_ctx);
         let step = &step;
         if matches!(should_run, Ok(false)) {
             debug!(step = %step.display_name, "skipping step (condition not met)");
@@ -1089,6 +1087,7 @@ pub async fn run_all_steps(
                     cancel.step_token(survives_cancel(step, base_env, &job_state, job_failed));
                 execute_step(
                     step,
+                    step_definition,
                     ActionStage::Main,
                     &mut job_state,
                     workspace,
@@ -1153,19 +1152,6 @@ pub async fn run_all_steps(
         // Clear the files so the next step starts fresh
         workspace.clear_step_files();
 
-        // If this action has a `post` entry point, schedule it for later
-        if let Some(post_info) = collect_post_step(
-            step,
-            &job_state,
-            action_cache,
-            workspace.workspace_dir(),
-            access_token,
-        )
-        .await
-        {
-            pending_post_steps.push(post_info);
-        }
-
         // Save this step's outputs for `steps.<id>.outputs.<name>` resolution.
         // Always take() to prevent outputs from bleeding into subsequent steps.
         let step_key = step.context_name.as_deref().unwrap_or(&step.id);
@@ -1178,8 +1164,11 @@ pub async fn run_all_steps(
 
         // Save outcome/conclusion for `steps.<id>.outcome` / `steps.<id>.conclusion`
         if let Some(ctx_name) = step.context_name.as_deref() {
-            let effective_conclusion =
-                conclusion.after_continue_on_error(step.continues_on_error());
+            let effective_conclusion = if result_conclusion == ResultsConclusion::Success {
+                StepConclusion::Succeeded
+            } else {
+                conclusion
+            };
             job_state.step_outcomes.insert(
                 ctx_name.to_string(),
                 StepOutcome {
@@ -1189,14 +1178,10 @@ pub async fn run_all_steps(
             );
         }
 
-        if conclusion == StepConclusion::Cancelled {
-            job_cancelled = true;
-        } else if conclusion == StepConclusion::Failed {
-            if step.continues_on_error() {
-                info!(step = %step.display_name, "step failed but continue_on_error is set");
-            } else {
-                job_failed = true;
-            }
+        match result_conclusion {
+            ResultsConclusion::Cancelled => job_cancelled = true,
+            ResultsConclusion::Failure => job_failed = true,
+            _ => {}
         }
     }
 
@@ -1205,6 +1190,7 @@ pub async fn run_all_steps(
     // actions/cache saves the cache in its post step). The official runner
     // generates these dynamically; chimera does the same here.
     // Post steps run in reverse order (last action's post runs first).
+    let pending_post_steps = std::mem::take(&mut job_state.pending_post_steps);
     if !pending_post_steps.is_empty() {
         let max_order = manifest.steps.iter().map(|s| s.order).max().unwrap_or(0);
         let mut post_steps = Vec::new();
@@ -1234,7 +1220,8 @@ pub async fn run_all_steps(
             update_job_status(&mut job_state.context_data, job_failed, job_cancelled);
             let condition_ctx = ExprContext::new(base_env, &job_state, job_failed, job_cancelled);
             trackers[tracker_idx].resolve_name(&condition_ctx);
-            let (post_step, should_run) = plan_step(post_step, &condition_ctx);
+            let post_definition = post_step;
+            let (post_step, should_run) = plan_step(post_definition, &condition_ctx);
             let post_step = &post_step;
             if matches!(should_run, Ok(false)) {
                 debug!(step = %post_step.display_name, "skipping post step (condition not met)");
@@ -1281,13 +1268,14 @@ pub async fn run_all_steps(
             )
             .await;
 
-            let (conclusion, result_conclusion) = match should_run {
+            let (_, result_conclusion) = match should_run {
                 Err(e) => fail_step(logger.sender(), &e).await,
                 Ok(_) => {
                     let step_token = cancel
                         .step_token(survives_cancel(post_step, base_env, &job_state, job_failed));
                     execute_step(
                         post_step,
+                        post_definition,
                         ActionStage::Post,
                         &mut job_state,
                         workspace,
@@ -1347,9 +1335,10 @@ pub async fn run_all_steps(
             }
             workspace.clear_step_files();
 
-            // Post steps don't affect job conclusion
-            if conclusion == StepConclusion::Failed {
-                info!(step = %post_step.display_name, "post step failed (does not affect job conclusion)");
+            match result_conclusion {
+                ResultsConclusion::Cancelled => job_cancelled = true,
+                ResultsConclusion::Failure => job_failed = true,
+                _ => {}
             }
         }
     }
@@ -1501,6 +1490,7 @@ async fn create_step_logger(
 #[allow(clippy::too_many_arguments)]
 async fn execute_step(
     step: &Step,
+    step_definition: &Step,
     stage: ActionStage,
     job_state: &mut JobState,
     workspace: &Workspace,
@@ -1522,7 +1512,10 @@ async fn execute_step(
     log_sender.send_banner(runner_name, has_docker).await;
     let step = match evaluate_step_inputs(step, job_state, workspace, base_env) {
         Ok(step) => step,
-        Err(e) => return fail_step(log_sender, &e).await,
+        Err(e) => {
+            fail_step(log_sender, &e).await;
+            return step_conclusions(StepConclusion::Failed, step.continues_on_error());
+        }
     };
     let step = &step;
     debug!(
@@ -1559,6 +1552,7 @@ async fn execute_step(
     } else {
         run_action_step(
             step,
+            step_definition,
             stage,
             job_state,
             workspace,
@@ -1574,13 +1568,21 @@ async fn execute_step(
         .await
     };
 
-    match result {
-        Ok(result) => {
-            let rc = ResultsConclusion::from(result.conclusion);
-            (result.conclusion, rc)
-        }
-        Err(e) => fail_step(log_sender, &e).await,
-    }
+    let conclusion = match result {
+        Ok(result) => result.conclusion,
+        Err(e) => fail_step(log_sender, &e).await.0,
+    };
+    step_conclusions(conclusion, step.continues_on_error())
+}
+
+fn step_conclusions(
+    conclusion: StepConclusion,
+    continue_on_error: bool,
+) -> (StepConclusion, ResultsConclusion) {
+    (
+        conclusion,
+        conclusion.after_continue_on_error(continue_on_error).into(),
+    )
 }
 
 /// Fail a step on an error that kept it from running, with the error in its log.
@@ -1595,6 +1597,7 @@ async fn fail_step(
 #[allow(clippy::too_many_arguments)]
 async fn run_action_step(
     step: &Step,
+    step_definition: &Step,
     stage: ActionStage,
     job_state: &mut JobState,
     workspace: &Workspace,
@@ -1636,7 +1639,16 @@ async fn run_action_step(
         log_sender.send(warning).await;
     }
 
-    if metadata.runs.is_node() {
+    if stage != ActionStage::Post && metadata.runs.has_post() {
+        register_job_post(
+            job_state,
+            step_definition,
+            stage,
+            metadata.runs.post_if.clone(),
+        );
+    }
+
+    let result = if metadata.runs.is_node() {
         super::action::node::run_node_action(
             &action_dir,
             &metadata,
@@ -1704,7 +1716,14 @@ async fn run_action_step(
         .await
     } else {
         anyhow::bail!("unsupported action runtime: {}", metadata.runs.using)
+    };
+    if stage != ActionStage::Post
+        && metadata.runs.is_composite()
+        && job_state.embedded_posts.contains_key(state_key(step))
+    {
+        register_job_post(job_state, step_definition, stage, None);
     }
+    result
 }
 
 /// The pre or post step of `main_step`. It keeps the main step's context name so all
@@ -1727,42 +1746,31 @@ fn action_stage_step(
     }
 }
 
-/// Check if an action step has a `post` entry point, returning the cloned
-/// step and its `post-if` condition for deferred execution. Only JavaScript and
-/// Docker actions declare one. A composite action has one once an action it uses
-/// has registered its own post step, and like on the official runner it always
-/// runs, whatever the action's `post-if` says.
-async fn collect_post_step(
+/// Registration happens when a pre/main handler starts, including a pre whose
+/// main step is later skipped. Repeated registration keeps the original stack
+/// position and the action's shared state key.
+fn register_job_post(
+    job_state: &mut JobState,
     step: &Step,
-    job_state: &JobState,
-    action_cache: &ActionCache,
-    workspace_dir: &Path,
-    access_token: &str,
-) -> Option<(Step, Option<String>)> {
-    if step.is_script() {
-        return None;
+    stage: ActionStage,
+    condition: Option<String>,
+) {
+    if job_state
+        .pending_post_steps
+        .iter()
+        .any(|(registered, _)| state_key(registered) == state_key(step))
+    {
+        return;
     }
-
-    use super::action::resolve::ActionSource;
-    let source = resolve_action(step).ok()?;
-
-    // Inline docker://image actions don't have action.yml metadata
-    if matches!(source, ActionSource::Docker { .. }) {
-        return None;
+    let mut main_step = step.clone();
+    if stage == ActionStage::Pre {
+        main_step.display_name = main_step
+            .display_name
+            .strip_prefix("Pre ")
+            .unwrap_or(&main_step.display_name)
+            .to_string();
     }
-
-    let action_dir = action_cache
-        .get_action(&source, workspace_dir, access_token)
-        .await
-        .ok()?;
-    let metadata = load_action_metadata(&action_dir).ok()?;
-
-    if metadata.runs.has_post() {
-        return Some((step.clone(), metadata.runs.post_if.clone()));
-    }
-    let has_embedded_posts =
-        metadata.runs.is_composite() && job_state.embedded_posts.contains_key(state_key(step));
-    has_embedded_posts.then(|| (step.clone(), None))
+    job_state.pending_post_steps.push((main_step, condition));
 }
 
 /// Check if an action step has a `pre` entry point, returning the cloned

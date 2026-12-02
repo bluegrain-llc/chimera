@@ -1,0 +1,10 @@
+name: compat-post-tolerated
+description: Observe nested cleanup conclusions
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/compat-post
+      continue-on-error: true
+      with:
+        marker: nested-tolerated-fail
+        fail_post: 'true'
