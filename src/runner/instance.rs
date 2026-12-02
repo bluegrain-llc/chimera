@@ -444,7 +444,12 @@ impl Runner {
             None => warn!("job manifest has no github.repository or github.ref, cache disabled"),
         }
 
-        let action_cache = ActionCache::new(self.paths.actions_dir(), client.clone());
+        let action_cache = ActionCache::from_manifest(
+            self.paths.actions_dir(),
+            client.clone(),
+            manifest,
+            cancel.step_token(false),
+        )?;
         let github_token = manifest.github_token().unwrap_or("").to_string();
 
         // Connect to the WebSocket live console feed for real-time log streaming

@@ -18,6 +18,40 @@ fn preserves_job_output_tokens_for_finalization() {
 }
 
 #[test]
+fn preserves_scoped_action_download_information_and_plan_scope() {
+    let raw = json!({
+        "plan": {"scopeIdentifier": "scope", "planType": "build", "planId": "plan"},
+        "actionsDependencies": ["owner/private@v1"],
+        "actionsDownloadInfos": {"actions": {"owner/private@v1": {
+            "nameWithOwner": "owner/private", "ref": "v1",
+            "resolvedNameWithOwner": "canonical/private", "resolvedSha": "a".repeat(40),
+            "tarballUrl": "https://example.com/archive?secret=signed", "zipballUrl": "https://example.com/zip",
+            "authentication": {"token": "scoped-download-secret", "expiresAt": "2030-01-01T00:00:00Z"}
+        }}}
+    });
+    let manifest: crate::job::schema::JobManifest =
+        serde_json::from_value(normalize_manifest(&raw)).unwrap();
+    let info = &manifest.actions_download_infos.as_ref().unwrap().actions["owner/private@v1"];
+    assert_eq!(manifest.plan.scope_identifier, "scope");
+    assert_eq!(manifest.plan.plan_type, "build");
+    assert_eq!(manifest.actions_dependencies, ["owner/private@v1"]);
+    assert_eq!(
+        info.authentication.as_ref().unwrap().token,
+        "scoped-download-secret"
+    );
+    assert_eq!(
+        info.authentication.as_ref().unwrap().expires_at.as_deref(),
+        Some("2030-01-01T00:00:00Z")
+    );
+    assert_eq!(info.resolved_name_with_owner, "canonical/private");
+    assert_eq!(info.git_ref, "v1");
+    assert_eq!(info.zipball_url, "https://example.com/zip");
+    let debug = format!("{info:?}");
+    assert!(!debug.contains("scoped-download-secret"));
+    assert!(!debug.contains("signed"));
+}
+
+#[test]
 fn normalize_basic_manifest() {
     let raw = json!({
         "plan": {

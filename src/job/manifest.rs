@@ -36,6 +36,8 @@ pub fn normalize_manifest(raw: &Value) -> Value {
             "planId": plan_id,
             "jobId": job_id,
             "timelineId": timeline_id,
+            "scopeIdentifier": obj.get("plan").and_then(|p| p.get("scopeIdentifier")).and_then(Value::as_str).unwrap_or(""),
+            "planType": obj.get("plan").and_then(|p| p.get("planType")).and_then(Value::as_str).unwrap_or(""),
         }),
     );
 
@@ -168,6 +170,9 @@ pub fn normalize_manifest(raw: &Value) -> Value {
     }
     if let Some(adi) = obj.get("actionsDownloadInfos") {
         result.insert("actionsDownloadInfos".into(), adi.clone());
+    }
+    if let Some(dependencies) = obj.get("actionsDependencies") {
+        result.insert("actionsDependencies".into(), dependencies.clone());
     }
 
     Value::Object(result)

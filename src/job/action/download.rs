@@ -1,11 +1,15 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
-use std::sync::Mutex;
+use tokio::sync::Mutex;
 
 use anyhow::{Context, Result, bail};
 use tracing::{debug, warn};
 
+use super::download_info::{ActionDownloadInfo, DownloadHttp, DownloadService, http_url};
 use super::resolve::ActionSource;
+use crate::job::masker::SecretMasker;
+use crate::job::schema::JobManifest;
+use tokio_util::sync::CancellationToken;
 
 const GITHUB_API_URL: &str = "https://api.github.com";
 
@@ -16,11 +20,13 @@ const GITHUB_API_URL: &str = "https://api.github.com";
 /// to now, and the cache never pins an action to its first download.
 pub struct ActionCache {
     cache_dir: PathBuf,
-    client: reqwest::Client,
+    http: DownloadHttp,
+    service: Option<DownloadService>,
+    supplied: HashMap<String, ActionDownloadInfo>,
     api_url: String,
     /// Refs resolved during this job, so an action's pre, main and post steps all
     /// run the same commit even if its ref moves while the job is running.
-    resolved: Mutex<HashMap<String, String>>,
+    resolved: Mutex<HashMap<String, ActionDownloadInfo>>,
 }
 
 impl ActionCache {
@@ -31,10 +37,43 @@ impl ActionCache {
     fn with_api_url(cache_dir: PathBuf, client: reqwest::Client, api_url: String) -> Self {
         Self {
             cache_dir,
-            client,
+            http: DownloadHttp::new(client),
+            service: None,
+            supplied: HashMap::new(),
             api_url,
             resolved: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub fn from_manifest(
+        cache_dir: PathBuf,
+        client: reqwest::Client,
+        manifest: &JobManifest,
+        cancel: CancellationToken,
+    ) -> Result<Self> {
+        let mut cache = Self::new(cache_dir, client);
+        cache.service = Some(DownloadService::from_manifest(manifest)?);
+        cache.supplied = manifest
+            .actions_download_infos
+            .as_ref()
+            .map(|infos| infos.actions.clone())
+            .unwrap_or_default();
+        cache.http.cancel = cancel;
+        cache.http.register_token(manifest.access_token()?);
+        cache.http.bearer_for_codeload = manifest
+            .variables
+            .get("actions_use_bearer_token_for_codeload")
+            .is_some_and(|v| v.value.eq_ignore_ascii_case("true"));
+        for info in cache.supplied.values() {
+            if let Some(auth) = &info.authentication {
+                cache.http.register_token(&auth.token);
+            }
+        }
+        Ok(cache)
+    }
+
+    pub fn secret_masker(&self) -> SecretMasker {
+        self.http.masks.clone()
     }
 
     pub async fn get_action(
@@ -50,13 +89,36 @@ impl ActionCache {
                 git_ref,
                 path,
             } => {
-                let commit = self
-                    .resolve_commit(owner, repo, git_ref, access_token)
+                let info = self
+                    .resolve_download(owner, repo, git_ref, path.as_deref(), access_token)
                     .await?;
-                let cache_path = self.cache_dir.join(owner).join(repo).join(&commit);
-
+                let resolved_repository = if info.resolved_name_with_owner.is_empty() {
+                    format!("{owner}/{repo}")
+                } else {
+                    info.resolved_name_with_owner.clone()
+                };
+                let (resolved_owner, resolved_repo) = resolved_repository
+                    .split_once('/')
+                    .context("resolved action repository must be owner/repo")?;
+                ActionSource::remote(resolved_owner, resolved_repo, &info.resolved_sha, None)
+                    .context("invalid resolved action identity")?;
+                if !is_commit_sha(&info.resolved_sha) {
+                    bail!("resolved action commit is not a full SHA");
+                }
+                let commit = info.resolved_sha.to_ascii_lowercase();
+                let cache_path = self
+                    .cache_dir
+                    .join(resolved_owner)
+                    .join(resolved_repo)
+                    .join(&commit);
                 if !cache_path.exists() {
-                    self.download_tarball(owner, repo, &commit, &cache_path, access_token)
+                    let token = info
+                        .authentication
+                        .as_ref()
+                        .map(|auth| auth.token.as_str())
+                        .filter(|token| !token.is_empty())
+                        .unwrap_or(access_token);
+                    self.download_archive(&info.tarball_url, &cache_path, token)
                         .await?;
                 } else {
                     debug!(owner, repo, git_ref, commit, "action cache hit");
@@ -75,8 +137,61 @@ impl ActionCache {
         }
     }
 
-    /// The commit `git_ref` points to right now. A full commit SHA is used as is.
-    async fn resolve_commit(
+    async fn resolve_download(
+        &self,
+        owner: &str,
+        repo: &str,
+        git_ref: &str,
+        path: Option<&str>,
+        access_token: &str,
+    ) -> Result<ActionDownloadInfo> {
+        let repository = format!("{owner}/{repo}");
+        let action = format!("{repository}@{git_ref}");
+        let mut resolved = self.resolved.lock().await;
+        if let Some(info) = resolved.get(&action) {
+            return Ok(info.clone());
+        }
+
+        let info = if let Some(info) = self.supplied.get(&action) {
+            info.clone()
+        } else if let Some(service) = &self.service {
+            let infos = service
+                .resolve(&self.http, &repository, git_ref, path)
+                .await?;
+            // Register all tokens before validating or logging any response.
+            for info in infos.actions.values() {
+                if let Some(auth) = &info.authentication {
+                    self.http.register_token(&auth.token);
+                }
+            }
+            infos
+                .actions
+                .get(&action)
+                .cloned()
+                .context("action resolver omitted the requested action")?
+        } else {
+            // Standalone caches retain the public API path. Jobs always use
+            // from_manifest(), so a service denial never bypasses action policy.
+            let commit = self
+                .resolve_public_commit(owner, repo, git_ref, access_token)
+                .await?;
+            ActionDownloadInfo {
+                resolved_name_with_owner: repository,
+                resolved_sha: commit.clone(),
+                tarball_url: format!("{}/repos/{owner}/{repo}/tarball/{commit}", self.api_url),
+                ..Default::default()
+            }
+        };
+        if let Some(auth) = &info.authentication {
+            self.http.register_token(&auth.token);
+        }
+        // Cache the entire resolution, including credentials/URL, for every
+        // stage and nested action in this job.
+        resolved.insert(action, info.clone());
+        Ok(info)
+    }
+
+    async fn resolve_public_commit(
         &self,
         owner: &str,
         repo: &str,
@@ -86,14 +201,10 @@ impl ActionCache {
         if is_commit_sha(git_ref) {
             return Ok(git_ref.to_ascii_lowercase());
         }
-
         let action = format!("{owner}/{repo}@{git_ref}");
-        if let Some(commit) = self.lock_resolved().get(&action) {
-            return Ok(commit.clone());
-        }
-
         let url = format!("{}/repos/{owner}/{repo}/commits/{git_ref}", self.api_url);
         let response = self
+            .http
             .client
             .get(&url)
             .header("Authorization", format!("token {access_token}"))
@@ -102,32 +213,18 @@ impl ActionCache {
             .send()
             .await
             .with_context(|| format!("resolving {action}"))?;
-
         if !response.status().is_success() {
             bail!("failed to resolve {action}: HTTP {}", response.status());
         }
-
-        let body = response
-            .text()
-            .await
-            .with_context(|| format!("reading the commit {action} resolves to"))?;
+        let body = response.text().await.context("reading resolved commit")?;
         let commit = body.trim();
         if !is_commit_sha(commit) {
-            bail!("resolving {action} returned '{commit}' instead of a commit SHA");
+            bail!("resolving {action} did not return a commit SHA");
         }
-        let commit = commit.to_ascii_lowercase();
-
-        debug!(%action, %commit, "resolved action ref");
-        self.lock_resolved().insert(action, commit.clone());
-        Ok(commit)
+        Ok(commit.to_ascii_lowercase())
     }
 
-    fn lock_resolved(&self) -> std::sync::MutexGuard<'_, HashMap<String, String>> {
-        self.resolved
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
+    #[cfg(test)]
     async fn download_tarball(
         &self,
         owner: &str,
@@ -136,30 +233,26 @@ impl ActionCache {
         dest: &Path,
         access_token: &str,
     ) -> Result<()> {
-        let url = format!("{}/repos/{owner}/{repo}/tarball/{git_ref}", self.api_url);
-        debug!(%url, "downloading action tarball");
+        self.download_archive(
+            &format!("{}/repos/{owner}/{repo}/tarball/{git_ref}", self.api_url),
+            dest,
+            access_token,
+        )
+        .await
+    }
 
-        let response = self
-            .client
-            .get(&url)
-            .header("Authorization", format!("token {access_token}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "chimera")
-            .send()
-            .await
-            .with_context(|| format!("requesting tarball for {owner}/{repo}@{git_ref}"))?;
-
-        if !response.status().is_success() {
-            bail!(
-                "failed to download {owner}/{repo}@{git_ref}: HTTP {}",
-                response.status()
-            );
-        }
-
-        let bytes = response
-            .bytes()
-            .await
-            .context("reading tarball response body")?;
+    async fn download_archive(
+        &self,
+        archive_url: &str,
+        dest: &Path,
+        access_token: &str,
+    ) -> Result<()> {
+        let url = http_url(archive_url)?;
+        let auth = self.http.archive_auth(&url, access_token);
+        let bytes = self
+            .http
+            .send(reqwest::Method::GET, url, None, auth, false)
+            .await?;
 
         // Extract to a temp directory, then atomically rename to avoid TOCTOU races.
         // All filesystem I/O runs on the blocking threadpool to avoid starving the runtime.
@@ -172,16 +265,15 @@ impl ActionCache {
         );
         let tmp_dir = dest.parent().context("dest has no parent")?.join(&tmp_name);
         let dest = dest.to_path_buf();
-        let owner = owner.to_string();
-        let repo = repo.to_string();
-        let git_ref = git_ref.to_string();
 
         tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&tmp_dir)
                 .with_context(|| format!("creating temp action dir {}", tmp_dir.display()))?;
 
-            extract_tarball(&bytes, &tmp_dir)
-                .with_context(|| format!("extracting tarball for {owner}/{repo}@{git_ref}"))?;
+            if let Err(error) = extract_tarball(&bytes, &tmp_dir) {
+                let _ = std::fs::remove_dir_all(&tmp_dir);
+                return Err(error).context("extracting action archive");
+            }
 
             match std::fs::rename(&tmp_dir, &dest) {
                 Ok(()) => {}

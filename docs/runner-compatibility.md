@@ -113,3 +113,16 @@ faults; runner-group/removal/ephemeral/JIT lifecycle; job/container hooks; and
 Windows/GHES environments. Extend fixtures and retained service evidence as
 those capabilities are implemented. This initial harness does not close the
 full differential-testing issue or claim full runner compatibility.
+
+Action downloads consume supplied `actionsDownloadInfos` or resolve each remote
+repository/ref through the job's Launch service. Legacy jobs discover the VSS
+action-resolution resource. Both use the job runtime token for resolution and
+the returned scoped token for the supplied archive URL, with `github.token` as
+the fallback when scoped authentication is absent. A denied resolution or archive
+request never falls back to a public API lookup. Archive cache entries use the
+resolved repository and full commit SHA; the complete resolution stays fixed for
+all stages in a job. HTTP tests cover the private-action contract, credential
+fallback, expired/denied credentials, redirects, retries, and cancellation; an
+execution test verifies a downloaded subpath action's pre/main/post, log masking,
+and secret-output filtering. These tests are separate from live private-repository
+validation, which requires equivalent repository access for both runner pools.

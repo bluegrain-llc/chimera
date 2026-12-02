@@ -82,7 +82,20 @@ impl TestEnv {
         cancel: JobCancel,
     ) -> anyhow::Result<(chimera::job::client::JobConclusion, HashMap<String, String>)> {
         let base_env = build_base_env(manifest, &self.workspace, "test-runner");
-        let action_cache = ActionCache::new(self.actions_dir.clone(), reqwest::Client::new());
+        let action_cache = if manifest.actions_download_infos.is_some()
+            || manifest
+                .variables
+                .contains_key("system.github.launch_endpoint")
+        {
+            ActionCache::from_manifest(
+                self.actions_dir.clone(),
+                reqwest::Client::new(),
+                manifest,
+                cancel.step_token(false),
+            )?
+        } else {
+            ActionCache::new(self.actions_dir.clone(), reqwest::Client::new())
+        };
 
         run_all_steps(
             manifest,
@@ -124,7 +137,20 @@ impl TestEnv {
         cancel: JobCancel,
     ) -> anyhow::Result<(chimera::job::client::JobConclusion, HashMap<String, String>)> {
         let base_env = build_container_env(manifest, &self.workspace, "test-runner");
-        let action_cache = ActionCache::new(self.actions_dir.clone(), reqwest::Client::new());
+        let action_cache = if manifest.actions_download_infos.is_some()
+            || manifest
+                .variables
+                .contains_key("system.github.launch_endpoint")
+        {
+            ActionCache::from_manifest(
+                self.actions_dir.clone(),
+                reqwest::Client::new(),
+                manifest,
+                cancel.step_token(false),
+            )?
+        } else {
+            ActionCache::new(self.actions_dir.clone(), reqwest::Client::new())
+        };
 
         let node_runtimes =
             chimera::node::NodeRuntimes::single(docker_resources.node_path(None).into());

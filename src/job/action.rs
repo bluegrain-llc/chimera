@@ -1,6 +1,7 @@
 pub mod composite;
 pub mod docker;
 pub mod download;
+pub mod download_info;
 pub mod metadata;
 pub mod node;
 pub mod resolve;
