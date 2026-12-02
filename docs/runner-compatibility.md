@@ -132,6 +132,21 @@ and are omitted when following links. The Rust implementation uses the same
 pattern order, matching rules and two-stage SHA-256 hashing without adding a
 runtime dependency.
 
+Suite version 9 adds fresh identities across all five command files, Linux CRLF
+values and PATH ordering, case-insensitive outputs and action state, partial
+assignments before parsing errors, empty output names, blocked NODE_OPTIONS,
+missing/directory files, detached stale writers, and standalone/embedded Node
+pre/main/post handlers. The independent file-command validator checks expected
+step/job conclusions and diagnostic messages; runner equality alone is insufficient.
+Optional Docker fixtures verify file-command propagation into a job container.
+Local Rust integration tests cover scripts, Node actions, Docker actions, and
+composite scripts inside a job container, with Docker cases gated in hosted CI.
+
+The C# reference probes are test-only helpers under
+`tests/compatibility/native-matchers/`. The optional fixture verification tool
+loads the pinned official runner assembly; production builds and normal CI use
+recorded fixtures without requiring .NET.
+
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
 expression types, collection equality, formatting, whole contexts, file hashing and
 exclusions, lifecycle state and failed posts, environment-file propagation and

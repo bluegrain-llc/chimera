@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import time
@@ -16,6 +15,7 @@ def observation(mode):
 
 
 def fresh(mode):
+    ROOT.mkdir(parents=True, exist_ok=True)
     paths = [os.environ[name] for name in NAMES]
     assert all(Path(file).is_file() and Path(file).stat().st_size == 0 for file in paths)
     assert len({file[-36:] for file in paths}) == 1
@@ -33,8 +33,8 @@ def write(name, value):
 
 def main(mode):
     if mode == 'prepare':
-        shutil.rmtree(ROOT, ignore_errors=True)
-        ROOT.mkdir()
+        ROOT.mkdir(exist_ok=True)
+        (ROOT / 'scripts.json').unlink(missing_ok=True)
     fresh(mode)
     if mode == 'valid':
         write('GITHUB_ENV', 'COMPAT_FILE_VALUE<<END\nfirst\nsecond\nEND\nCOMPAT_FILE_CR=cr\r\n')

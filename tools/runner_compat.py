@@ -90,6 +90,10 @@ REQUIRED_BY_VERSION[8] = REQUIRED_BY_VERSION[7] | {
      for marker in ("standalone", "nested") for stage in ("pre", "main", "post")}
 
 
+from runner_compat_files import OBSERVATIONS as FILE_OBSERVATIONS
+REQUIRED_BY_VERSION[9] = REQUIRED_BY_VERSION[8] | FILE_OBSERVATIONS
+
+
 def collect_deployments(repo, commit, engine, comparison_id, output):
     """Keep service evidence for environments unique to this comparison/engine."""
     if not isinstance(comparison_id, str) or not re.fullmatch(r"[0-9a-f]{32}", comparison_id):
@@ -341,6 +345,13 @@ def compare(official, chimera, output):
             validate(expected)
             validate(actual)
         except CommandValidationError as error:
+            raise CompatibilityError(str(error)) from error
+    if expected["observations"]["suite"].get("version", 1) >= 9:
+        from runner_compat_files import FileValidationError, validate
+        try:
+            validate(expected)
+            validate(actual)
+        except FileValidationError as error:
             raise CompatibilityError(str(error)) from error
     keys = ["conclusion", "jobs", "observations"]
     if expected["observations"]["suite"].get("version", 1) >= 6:

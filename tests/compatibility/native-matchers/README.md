@@ -40,3 +40,6 @@ Environment-file fixtures call the real EnvFileKeyValuePairs iterator, retaining
 assignments yielded before an error. Linux newline handling, heredoc termination,
 empty names, BOM decoding and malformed input are recorded without reimplementing
 the parser in the C# helper.
+
+Output-name fixtures invoke ExecutionContext.SetOutput directly to verify empty
+name validation before the native context-name guard.
