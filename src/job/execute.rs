@@ -828,8 +828,16 @@ pub async fn run_all_steps(
     let mut job_cancelled = false;
     let use_results = job_client.has_results_url();
 
-    let mut trackers: Vec<StepTracker> =
-        manifest.steps.iter().map(StepTracker::from_step).collect();
+    let mut trackers: Vec<StepTracker> = manifest
+        .steps
+        .iter()
+        .enumerate()
+        .map(|(index, step)| {
+            let mut tracker = StepTracker::from_step(step);
+            tracker.order = index as u32 + 1;
+            tracker
+        })
+        .collect();
 
     // The job-level log is what GitHub serves as the downloadable archive, and it
     // only exists on the Results API — legacy runs have no equivalent.
@@ -847,14 +855,14 @@ pub async fn run_all_steps(
     // actions/checkout pre-checks the repository state). Pre steps run
     // before all main steps, in forward order (matching manifest order).
     let mut pre_steps = Vec::new();
-    for (idx, step) in manifest.steps.iter().enumerate() {
+    for step in &manifest.steps {
         if let Some((orig_step, pre_if)) =
             collect_pre_step(step, action_cache, workspace.workspace_dir(), access_token).await
         {
             pre_steps.push(action_stage_step(
                 orig_step,
                 ActionStage::Pre,
-                idx as u32,
+                pre_steps.len() as u32 + 1,
                 pre_if,
             ));
         }
@@ -865,6 +873,9 @@ pub async fn run_all_steps(
         // Prepend pre step trackers so they appear before main steps in the UI
         let mut pre_trackers: Vec<StepTracker> =
             pre_steps.iter().map(StepTracker::from_step).collect();
+        for tracker in &mut trackers {
+            tracker.order += pre_step_count as u32;
+        }
         pre_trackers.append(&mut trackers);
         trackers = pre_trackers;
 
@@ -1192,7 +1203,7 @@ pub async fn run_all_steps(
     // Post steps run in reverse order (last action's post runs first).
     let pending_post_steps = std::mem::take(&mut job_state.pending_post_steps);
     if !pending_post_steps.is_empty() {
-        let max_order = manifest.steps.iter().map(|s| s.order).max().unwrap_or(0);
+        let max_order = trackers.len() as u32;
         let mut post_steps = Vec::new();
         for (rev_idx, (orig_step, post_if)) in pending_post_steps.into_iter().rev().enumerate() {
             post_steps.push(action_stage_step(

@@ -266,7 +266,7 @@ async fn invalid_post_condition_fails_job_but_does_not_stop_other_cleanup() {
 
 #[tokio::test]
 async fn remote_pre_registers_cleanup_even_when_no_main_runs() {
-    let env = TestEnv::setup().await;
+    let mut env = TestEnv::setup().await;
     let log = env.tmp.path().join("log");
     let ws = env.workspace.workspace_dir();
     let commit = "0123456789abcdef0123456789abcdef01234567";
@@ -285,11 +285,13 @@ async fn remote_pre_registers_cleanup_even_when_no_main_runs() {
     }
     let manifest = manifest_with_steps(
         vec![
+            script_step("skipped_script", "exit 99"),
             remote_action_step("first", "acme/first", commit),
             remote_action_step("second", "acme/second", commit),
         ],
         &env.mock_server.uri(),
     );
+    env.configure_from_manifest(&manifest);
     let (conclusion, _) = env.run(&manifest).await.unwrap();
     assert_eq!(conclusion, JobConclusion::Failed);
     assert_eq!(
@@ -301,6 +303,21 @@ async fn remote_pre_registers_cleanup_even_when_no_main_runs() {
             "post first first"
         ]
     );
+    let requests = env.mock_server.received_requests().await.unwrap();
+    let completed: Vec<Value> = requests
+        .iter()
+        .filter_map(|r| serde_json::from_slice::<Value>(&r.body).ok())
+        .flat_map(|b| b["value"].as_array().cloned().unwrap_or_default())
+        .filter(|r| r["state"] == 2)
+        .collect();
+    assert_eq!(
+        completed
+            .iter()
+            .map(|r| r["order"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [1, 2, 3, 4, 5, 6, 7]
+    );
+    assert_eq!(completed[0]["name"], "Pre Run acme/first");
 }
 
 #[tokio::test]
