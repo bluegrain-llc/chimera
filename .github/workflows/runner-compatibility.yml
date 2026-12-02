@@ -18,6 +18,10 @@ on:
         required: true
         type: choice
         options: [official, chimera]
+      cancellation_only:
+        description: Run only the externally cancelled post-action fixture
+        type: boolean
+        default: false
       live_services:
         description: Exercise artifact and OIDC endpoints
         type: boolean
@@ -37,6 +41,7 @@ defaults:
 
 jobs:
   core:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     outputs:
@@ -48,7 +53,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":4,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":5,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -102,6 +107,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"soft-failure","value":{"outcome":os.environ["OUTCOME"],"conclusion":os.environ["CONCLUSION"]}}))'
 
   hashes:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -197,6 +203,7 @@ jobs:
           rm -rf hash-fixture "$RUNNER_TEMP/hash-outside" "$RUNNER_TEMP/hash-outside-dir"
 
   hash-errors:
+    if: ${{ !inputs.cancellation_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -246,7 +253,7 @@ jobs:
 
   hash-error-results:
     needs: hash-errors
-    if: always()
+    if: ${{ !inputs.cancellation_only && (always()) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -257,6 +264,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"hash-error-results","value":os.environ["RESULT"]}))'
 
   expressions:
+    if: ${{ !inputs.cancellation_only }}
     needs: core
     strategy:
       matrix:
@@ -324,6 +332,7 @@ jobs:
           extra-name: extra-value
 
   expression-format-failure:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -340,7 +349,7 @@ jobs:
 
   expression-format-result:
     needs: expression-format-failure
-    if: always()
+    if: ${{ !inputs.cancellation_only && (always()) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -352,7 +361,7 @@ jobs:
 
   needs:
     needs: core
-    if: always()
+    if: ${{ !inputs.cancellation_only && (always()) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -365,6 +374,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"needs","value":{"release":os.environ["RELEASE"],"undeclared":json.loads(os.environ["ALL_OUTPUTS"]).get("version",""),"result":os.environ["RESULT"]}}))'
 
   output-filtering:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     env:
@@ -390,6 +400,7 @@ jobs:
         run: echo 'version=second' >> "$GITHUB_OUTPUT"
 
   output-finalization-failure:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     outputs:
@@ -404,7 +415,7 @@ jobs:
 
   output-results:
     needs: [output-filtering, output-finalization-failure]
-    if: always()
+    if: ${{ !inputs.cancellation_only && (always()) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -417,6 +428,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"output-results","value":{"filtered":json.loads(os.environ["FILTERED"]),"failed_outputs":json.loads(os.environ["FAILED_OUTPUTS"]),"failed_result":os.environ["FAILED_RESULT"]}}))'
 
   matrix:
+    if: ${{ !inputs.cancellation_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -431,6 +443,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"matrix-"+os.environ["VALUE"],"value":os.environ["VALUE"]}))'
 
   reusable:
+    if: ${{ !inputs.cancellation_only }}
     uses: ./.github/workflows/runner-compatibility-reusable.yml
     with:
       runner_labels: ${{ inputs.runner_labels }}
@@ -439,7 +452,7 @@ jobs:
 
   reusable-output:
     needs: reusable
-    if: always()
+    if: ${{ !inputs.cancellation_only && (always()) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -450,6 +463,7 @@ jobs:
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"reusable-output","value":os.environ["FORWARDED"]}))'
 
   post-failure:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -464,6 +478,7 @@ jobs:
           fail_post: 'true'
 
   malformed-file:
+    if: ${{ !inputs.cancellation_only }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -474,7 +489,7 @@ jobs:
         run: echo 'CHIMERA_COMPAT_OBSERVATION={"case":"malformed-file-cleanup","value":true}'
 
   docker:
-    if: inputs.containers
+    if: ${{ !inputs.cancellation_only && (inputs.containers) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     container: ubuntu:24.04
@@ -490,7 +505,7 @@ jobs:
           echo 'CHIMERA_COMPAT_OBSERVATION={"case":"docker-home","value":true}'
 
   alpine:
-    if: inputs.containers
+    if: ${{ !inputs.cancellation_only && (inputs.containers) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     container: alpine:3.22
@@ -506,7 +521,7 @@ jobs:
           fail_post: alpine
 
   artifacts-oidc:
-    if: inputs.live_services
+    if: ${{ !inputs.cancellation_only && (inputs.live_services) }}
     runs-on: ${{ fromJSON(inputs.runner_labels) }}
     timeout-minutes: 10
     steps:
@@ -526,3 +541,255 @@ jobs:
         run: |
           cmp artifact.txt downloaded/artifact.txt
           python3 -c 'import json,os,urllib.request; req=urllib.request.Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]+"&audience=runner-compatibility",headers={"Authorization":"Bearer "+os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]}); response=json.load(urllib.request.urlopen(req)); print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"artifact-oidc","value":{"artifact":True,"oidc":bool(response.get("value"))}}))'
+
+  post-sequence:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: seq-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: seq-final
+      - name: seq-failure
+        uses: ./.github/actions/compat-post-failure
+        with:
+          marker: seq-failure
+      - name: seq-success
+        uses: ./.github/actions/compat-post-success
+        with:
+          marker: seq-success
+      - name: seq-fail-one
+        uses: ./.github/actions/compat-post
+        with:
+          marker: seq-fail-one
+          fail_post: 'true'
+      - name: seq-fail-two
+        uses: ./.github/actions/compat-post
+        with:
+          marker: seq-fail-two
+          fail_post: 'true'
+
+  post-tolerated:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: tol-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: tol-final
+      - name: tol-failure
+        uses: ./.github/actions/compat-post-failure
+        with:
+          marker: tol-failure
+      - name: tol-success
+        uses: ./.github/actions/compat-post-success
+        continue-on-error: ${{ fromJSON(env.MISSING_FOR_POST_FIXTURE) }}
+        with:
+          marker: tol-success
+      - name: tol-fail
+        uses: ./.github/actions/compat-post
+        continue-on-error: ${{ inputs.engine != 'never' }}
+        with:
+          marker: tol-fail
+          fail_post: 'true'
+
+  post-prior:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: prior-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: prior-final
+      - name: prior-failure
+        uses: ./.github/actions/compat-post-failure
+        with:
+          marker: prior-failure
+      - name: prior-main
+        uses: ./.github/actions/compat-post
+        with:
+          marker: prior-main
+          fail_main: 'true'
+      - name: prior-skipped
+        uses: ./.github/actions/compat-post
+        with:
+          marker: prior-skipped
+
+  post-nested:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: nested-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: nested-final
+      - name: Nested cleanup
+        uses: ./.github/actions/compat-post-nested
+        with:
+          prefix: nested
+
+  post-nested-tolerated:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: nested-tolerated-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: nested-tolerated-final
+      - name: Tolerated embedded cleanup
+        uses: ./.github/actions/compat-post-tolerated
+
+  post-pre:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: pre-first
+        if: inputs.engine == 'never'
+        uses: bluegrain-llc/chimera/.github/actions/compat-post-pre@754be179ba0facd4de8e2c1a84ab26ddde376bde
+        with:
+          marker: pre-first
+      - name: pre-second
+        uses: bluegrain-llc/chimera/.github/actions/compat-post-pre@754be179ba0facd4de8e2c1a84ab26ddde376bde
+        with:
+          marker: pre-second
+          fail_pre: 'true'
+
+  post-env-failure:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: env-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: env-final
+      - name: Environment evaluation failure is not tolerated
+        continue-on-error: true
+        env:
+          INVALID: ${{ fromJSON(env.MISSING_FOR_POST_FIXTURE) }}
+        run: echo unexpected-env-evaluation-success
+
+  post-timeout:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: timeout-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: timeout-final
+      - name: Composite cleanup shares one timeout
+        timeout-minutes: 1
+        uses: ./.github/actions/compat-post-timeout
+
+  post-results:
+    needs: [post-sequence, post-tolerated, post-prior, post-nested, post-nested-tolerated, post-pre, post-env-failure, post-timeout]
+    if: ${{ !inputs.cancellation_only && always() }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record post-action job results
+        env:
+          SEQUENCE: ${{ needs.post-sequence.result }}
+          TOLERATED: ${{ needs.post-tolerated.result }}
+          PRIOR: ${{ needs.post-prior.result }}
+          NESTED: ${{ needs.post-nested.result }}
+          NESTED_TOLERATED: ${{ needs.post-nested-tolerated.result }}
+          PRE: ${{ needs.post-pre.result }}
+          ENV_FAILURE: ${{ needs.post-env-failure.result }}
+          TIMEOUT: ${{ needs.post-timeout.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"post-results","value":{key:os.environ[key] for key in ["SEQUENCE","TOLERATED","PRIOR","NESTED","NESTED_TOLERATED","PRE","ENV_FAILURE","TIMEOUT"]}}))'
+
+  post-cancellation:
+    if: inputs.cancellation_only
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      COMPAT_POST_HISTORY: '[]'
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: cancel-final
+        uses: ./.github/actions/compat-post
+        with:
+          marker: cancel-final
+      - name: cancel-only
+        uses: ./.github/actions/compat-post-cancelled
+        with:
+          marker: cancel-only
+      - name: cancel-success
+        uses: ./.github/actions/compat-post-success
+        with:
+          marker: cancel-success
+      - name: cancel-failure
+        uses: ./.github/actions/compat-post-failure
+        with:
+          marker: cancel-failure
+      - name: Wait for external cancellation
+        uses: ./.github/actions/compat-post
+        with:
+          marker: cancel-wait
+          wait: 'true'
+          ready_id: ${{ inputs.comparison_id }}

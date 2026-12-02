@@ -193,6 +193,33 @@ class ComparisonTests(unittest.TestCase):
         with self.assertRaisesRegex(compat.CompatibilityError, "unexpectedly executed"):
             self.compare(expected, actual)
 
+    def test_post_suite_requires_order_state_and_job_conclusions(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        for value in (expected, actual):
+            value["observations"]["suite"]["version"] = 5
+            value["observations"].update({key: True for key in compat.REQUIRED_BY_VERSION[5]
+                                          if key not in value["observations"]})
+            value["jobs"].update({"output-finalization-failure": {"conclusion": "failure"},
+                                  "expression-format-failure": {"conclusion": "failure"},
+                                  "hashes": {"conclusion": "success"}})
+            for mode in ("traversal", "broken", "unreadable"):
+                value["jobs"][f"hash-errors ({mode})"] = {"conclusion": "failure"}
+            for marker, order in compat.POST_ORDERS.items():
+                value["observations"]["post-cleanup-" + marker] = {
+                    "order": order, "state": marker, "stage": "pre" if marker == "pre-first" else "main"}
+            value["observations"]["post-results"] = compat.POST_JOB_RESULTS.copy()
+            for name, conclusion in compat.POST_JOB_RESULTS.items():
+                job = "post-" + {"ENV_FAILURE": "env-failure"}.get(name, name.lower().replace("_", "-"))
+                value["jobs"][job] = {"conclusion": conclusion}
+        self.assertTrue(self.compare(expected, actual)[0])
+        expected["observations"]["post-cleanup-seq-final"]["order"] = []
+        with self.assertRaisesRegex(compat.CompatibilityError, "cleanup order/state"):
+            self.compare(expected, actual)
+        expected["observations"]["post-cleanup-seq-final"] = copy.deepcopy(actual["observations"]["post-cleanup-seq-final"])
+        expected["observations"]["post-results"]["SEQUENCE"] = "success"
+        with self.assertRaisesRegex(compat.CompatibilityError, "post job results"):
+            self.compare(expected, actual)
+
     def test_unverified_official_version_cannot_pass(self):
         expected = snapshot("official")
         expected["observed_runner_versions"] = ["2.338.3"]

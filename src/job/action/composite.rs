@@ -16,7 +16,7 @@ use super::resolve::ActionSource;
 use crate::docker::resources::JobDockerResources;
 use crate::job::execute::{
     JobState, JobStatus, StepConclusion, StepOutcome, StepResult, build_step_env, run_process,
-    state_key, write_script_file,
+    state_key, tolerates_failure, write_script_file,
 };
 use crate::job::expression::{
     ExprContext, action_step_condition, evaluate_condition, resolve_template,
@@ -42,6 +42,14 @@ pub struct CompositeContext<'a> {
     pub docker_resources: Option<&'a JobDockerResources>,
     pub node_runtimes: &'a NodeRuntimes,
     pub job: &'a JobStatus,
+    pub deadline: tokio::time::Instant,
+}
+
+impl CompositeContext<'_> {
+    fn remaining_timeout(&self) -> Duration {
+        self.deadline
+            .saturating_duration_since(tokio::time::Instant::now())
+    }
 }
 
 /// The `post` of an action used inside a composite action. As on the official
@@ -53,6 +61,7 @@ pub struct EmbeddedPost {
     action_dir: PathBuf,
     condition: String,
     env: HashMap<String, String>,
+    inputs: HashMap<String, String>,
 }
 
 impl EmbeddedPost {
@@ -64,12 +73,20 @@ impl EmbeddedPost {
         action_dir: &Path,
         condition: String,
         env: &HashMap<String, String>,
+        inputs: &HashMap<String, String>,
     ) -> Self {
         Self {
             step: main_step.clone(),
             action_dir: action_dir.to_path_buf(),
             condition,
             env: env.clone(),
+            inputs: inputs
+                .iter()
+                .filter_map(|(name, value)| {
+                    name.strip_prefix("INPUT_")
+                        .map(|name| (name.to_string(), value.clone()))
+                })
+                .collect(),
         }
     }
 
@@ -82,7 +99,8 @@ impl EmbeddedPost {
         job_cancelled: bool,
     ) -> Result<bool> {
         let ctx = ExprContext::new(&self.env, job_state, job_failed, job_cancelled)
-            .with_env_values(self.step.environment.as_ref());
+            .with_env_values(self.step.environment.as_ref())
+            .with_inputs(&self.inputs);
         evaluate_condition(Some(&self.condition), &ctx)
     }
 }
@@ -191,6 +209,7 @@ async fn run_sub_steps(
                 )?;
                 Ok((declared, holds))
             });
+        let mut result_env = None;
         let result = match plan {
             Ok((_, false)) => {
                 debug!(step = %sub_step.key, condition = %sub_step.condition, "skipping composite sub-step");
@@ -203,6 +222,7 @@ async fn run_sub_steps(
             }
             Err(error) => Err(error),
             Ok((declared, true)) => {
+                result_env = Some(declared.clone());
                 let cancel_token = sub_step_token(ctx.job, job_cancelled, || {
                     sub_step
                         .condition_holds(
@@ -230,16 +250,26 @@ async fn run_sub_steps(
         let conclusion = conclusion_of(result, ctx.log_sender).await;
 
         let outputs = take_sub_step_file_commands(job_state, ctx.workspace, &sub_step.key);
-        if let Some(id) = &sub_step.id {
-            record_sub_step(
-                job_state,
-                id,
-                outputs,
+        let continue_on_error = if let Some(declared) = result_env {
+            let expression_context =
+                ExprContext::new(&expression_env, job_state, false, ctx.job.is_cancelled())
+                    .with_env_values(Some(&declared))
+                    .with_action_inputs()
+                    .with_action_status(status);
+            tolerates_failure(
                 conclusion,
-                sub_step.continue_on_error,
-            );
+                &sub_step.continue_on_error,
+                &expression_context,
+                ctx.log_sender,
+            )
+            .await
+        } else {
+            false
+        };
+        if let Some(id) = &sub_step.id {
+            record_sub_step(job_state, id, outputs, conclusion, continue_on_error);
         }
-        status = status.merge(conclusion.after_continue_on_error(sub_step.continue_on_error));
+        status = status.merge(conclusion.after_continue_on_error(continue_on_error));
     }
     status
 }
@@ -273,11 +303,20 @@ async fn run_sub_step(
 ) -> Result<StepResult> {
     debug!(step = %sub_step.key, "running composite sub-step");
     let expression_env = scope.expression_env(env);
-    let timeout = scope.step.timeout();
+    let timeout = ctx.remaining_timeout();
+    if timeout.is_zero() {
+        return timed_out(ctx).await;
+    }
     match &sub_step.kind {
         SubStepKind::Uses(uses) => {
             let inputs = sub_step.inputs(&expression_env, job_state, Some(own_env))?;
-            let nested_step = nested_action_step(sub_step, uses, inputs, own_env.clone(), timeout);
+            let nested_step = nested_action_step(
+                sub_step,
+                uses,
+                inputs,
+                own_env.clone(),
+                scope.step.timeout(),
+            );
             run_nested_action(
                 ctx,
                 scope,
@@ -412,7 +451,7 @@ struct SubStep {
     /// official runner's qualified context name.
     key: String,
     condition: String,
-    continue_on_error: bool,
+    continue_on_error: Option<Evaluable<bool>>,
 }
 
 fn parse_sub_steps(steps: &[serde_yaml::Value], action_key: &str) -> Result<Vec<SubStep>> {
@@ -444,8 +483,10 @@ impl SubStep {
         let condition = action_step_condition(string("if").as_deref());
         let continue_on_error = map
             .get(ykey("continue-on-error"))
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
+            .cloned()
+            .map(serde_yaml::from_value)
+            .transpose()
+            .context("invalid composite continue-on-error")?;
 
         Ok(Self {
             key: format!("{action_key}.{name}"),
@@ -742,7 +783,7 @@ fn nested_action_step(
         inputs,
         condition: None,
         timeout_in_minutes: Some(Evaluable::Literal(timeout.as_secs() / 60)),
-        continue_on_error: None,
+        continue_on_error: sub_step.continue_on_error.clone(),
         order: 0,
         environment: (!own_env.is_empty()).then_some(own_env),
         context_name: Some(sub_step.key.clone()),
@@ -761,16 +802,19 @@ async fn run_nested_action(
     let source = super::parse_uses(&nested_step.reference.name)?;
 
     if let ActionSource::Docker { image } = &source {
-        return super::docker::run_docker_image_action(
-            image,
-            nested_step,
-            job_state,
-            ctx.workspace,
-            env,
-            ctx.log_sender,
-            cancel_token,
-            ctx.docker_resources,
-        )
+        return run_with_deadline(ctx, cancel_token, |token| async move {
+            super::docker::run_docker_image_action(
+                image,
+                nested_step,
+                job_state,
+                ctx.workspace,
+                env,
+                ctx.log_sender,
+                &token,
+                ctx.docker_resources,
+            )
+            .await
+        })
         .await;
     }
 
@@ -784,7 +828,7 @@ async fn run_nested_action(
     }
 
     if let Some(condition) = post_condition(&metadata) {
-        let post = EmbeddedPost::new(nested_step, &action_dir, condition, env);
+        let post = EmbeddedPost::new(nested_step, &action_dir, condition, env, &scope.inputs);
         register_post(job_state, scope.key(), post);
     }
 
@@ -807,7 +851,13 @@ async fn run_nested_action(
             .embedded_posts
             .contains_key(state_key(nested_step))
     {
-        let post = EmbeddedPost::new(nested_step, &action_dir, "always()".into(), env);
+        let post = EmbeddedPost::new(
+            nested_step,
+            &action_dir,
+            "always()".into(),
+            env,
+            &scope.inputs,
+        );
         register_post(job_state, scope.key(), post);
     }
 
@@ -827,15 +877,80 @@ fn post_condition(metadata: &ActionMetadata) -> Option<String> {
 }
 
 fn register_post(job_state: &mut JobState, composite_key: &str, post: EmbeddedPost) {
-    job_state
+    let posts = job_state
         .embedded_posts
         .entry(composite_key.to_string())
-        .or_default()
-        .push(post);
+        .or_default();
+    if !posts
+        .iter()
+        .any(|registered| state_key(&registered.step) == state_key(&post.step))
+    {
+        posts.push(post);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn run_action(
+    ctx: &CompositeContext<'_>,
+    action_dir: &Path,
+    metadata: &ActionMetadata,
+    stage: ActionStage,
+    step: &Step,
+    job_state: &mut JobState,
+    env: &HashMap<String, String>,
+    cancel_token: &CancellationToken,
+    depth: u32,
+) -> Result<StepResult> {
+    run_with_deadline(ctx, cancel_token, |token| async move {
+        run_action_inner(
+            ctx, action_dir, metadata, stage, step, job_state, env, &token, depth,
+        )
+        .await
+    })
+    .await
+}
+
+async fn run_with_deadline<F, Fut>(
+    ctx: &CompositeContext<'_>,
+    cancel_token: &CancellationToken,
+    run: F,
+) -> Result<StepResult>
+where
+    F: FnOnce(CancellationToken) -> Fut,
+    Fut: Future<Output = Result<StepResult>>,
+{
+    let timeout = ctx.remaining_timeout();
+    if timeout.is_zero() {
+        return timed_out(ctx).await;
+    }
+    let token = cancel_token.child_token();
+    let action = run(token.clone());
+    tokio::pin!(action);
+    tokio::select! {
+        result = &mut action => result,
+        _ = tokio::time::sleep(timeout) => {
+            token.cancel();
+            // Await process cancellation before starting later cleanup.
+            let _ = action.await;
+            timed_out(ctx).await
+        }
+    }
+}
+
+async fn timed_out(ctx: &CompositeContext<'_>) -> Result<StepResult> {
+    let conclusion = if ctx.job.is_cancelled() {
+        StepConclusion::Cancelled
+    } else {
+        ctx.log_sender
+            .send("##[error]The action has timed out.".to_string())
+            .await;
+        StepConclusion::Failed
+    };
+    Ok(StepResult { conclusion })
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_action_inner(
     ctx: &CompositeContext<'_>,
     action_dir: &Path,
     metadata: &ActionMetadata,
@@ -1076,7 +1191,14 @@ async fn run_nested_pre(
         scope.step.environment.as_ref(),
     )?);
     let nested_step = nested_action_step(sub_step, uses, inputs, own_env, scope.step.timeout());
-    run_action(
+    if let Some(condition) = post_condition(&metadata) {
+        register_post(
+            job_state,
+            scope.key(),
+            EmbeddedPost::new(&nested_step, &action_dir, condition, &env, &scope.inputs),
+        );
+    }
+    let result = run_action(
         ctx,
         &action_dir,
         &metadata,
@@ -1087,7 +1209,43 @@ async fn run_nested_pre(
         &cancel_token,
         depth + 1,
     )
-    .await
+    .await;
+    if metadata.runs.is_composite()
+        && job_state
+            .embedded_posts
+            .contains_key(state_key(&nested_step))
+    {
+        register_post(
+            job_state,
+            scope.key(),
+            EmbeddedPost::new(
+                &nested_step,
+                &action_dir,
+                "always()".into(),
+                &env,
+                &scope.inputs,
+            ),
+        );
+    }
+    let conclusion = conclusion_of(result, ctx.log_sender).await;
+    let expression_context = ExprContext::new(
+        &expression_env,
+        job_state,
+        ctx.job.failed,
+        ctx.job.is_cancelled(),
+    )
+    .with_env_values(nested_step.environment.as_ref())
+    .with_action_inputs();
+    let continue_on_error = tolerates_failure(
+        conclusion,
+        &nested_step.continue_on_error,
+        &expression_context,
+        ctx.log_sender,
+    )
+    .await;
+    Ok(StepResult {
+        conclusion: conclusion.after_continue_on_error(continue_on_error),
+    })
 }
 
 pub fn run_composite_post<'a>(
@@ -1119,6 +1277,7 @@ async fn run_composite_post_inner(
             continue;
         }
 
+        let ran_handler = should_run.is_ok();
         let result = match should_run {
             Err(e) => Err(e),
             Ok(_) => {
@@ -1131,7 +1290,19 @@ async fn run_composite_post_inner(
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
         take_sub_step_file_commands(job_state, ctx.workspace, state_key(&post.step));
-        status = status.merge(conclusion);
+        let expression_context =
+            ExprContext::new(&post.env, job_state, ctx.job.failed, ctx.job.is_cancelled())
+                .with_env_values(post.step.environment.as_ref())
+                .with_inputs(&post.inputs);
+        let continue_on_error = ran_handler
+            && tolerates_failure(
+                conclusion,
+                &post.step.continue_on_error,
+                &expression_context,
+                ctx.log_sender,
+            )
+            .await;
+        status = status.merge(conclusion.after_continue_on_error(continue_on_error));
     }
     Ok(StepResult { conclusion: status })
 }

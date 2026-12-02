@@ -43,6 +43,23 @@ REQUIRED_BY_VERSION[4] = REQUIRED_BY_VERSION[3] | {
 } | {f"hash-error-{stage}-{mode}" for stage in ("prepare", "cleanup")
      for mode in ("traversal", "broken", "unreadable")}
 
+POST_ORDERS = {
+    "seq-final": ["seq-fail-two", "seq-fail-one", "seq-failure", "seq-final"],
+    "tol-final": ["tol-fail", "tol-success", "tol-final"],
+    "prior-final": ["prior-main", "prior-failure", "prior-final"],
+    "nested-final": ["nested-fail", "nested-success", "nested-final"],
+    "nested-tolerated-final": ["nested-tolerated-fail", "nested-tolerated-final"],
+    "pre-first": ["pre-second", "pre-first"],
+    "env-final": ["env-final"],
+    "timeout-final": ["timeout-two", "timeout-final"],
+}
+POST_JOB_RESULTS = {"SEQUENCE": "failure", "TOLERATED": "success", "PRIOR": "failure",
+                    "NESTED": "failure", "NESTED_TOLERATED": "success", "PRE": "failure",
+                    "ENV_FAILURE": "failure", "TIMEOUT": "failure"}
+REQUIRED_BY_VERSION[5] = REQUIRED_BY_VERSION[4] | {"post-results"} | {
+    "post-cleanup-" + marker for order in POST_ORDERS.values() for marker in order
+} | {"post-wait-timeout-one", "post-wait-timeout-two"}
+
 
 class CompatibilityError(Exception):
     pass
@@ -222,6 +239,18 @@ def compare(official, chimera, output):
                 raise CompatibilityError(f"Official hash {mode} fixture did not fail")
             if f"hash-unexpected-{mode}" in expected["observations"]:
                 raise CompatibilityError(f"Official hash {mode} fixture unexpectedly executed")
+    if expected["observations"]["suite"].get("version", 1) >= 5:
+        observations = expected["observations"]
+        for marker, order in POST_ORDERS.items():
+            value = {"order": order, "state": marker, "stage": "pre" if marker == "pre-first" else "main"}
+            if observations["post-cleanup-" + marker] != value:
+                raise CompatibilityError(f"Official post cleanup order/state differs for {marker}")
+        if observations["post-results"] != POST_JOB_RESULTS:
+            raise CompatibilityError("Official post job results differ from expected conclusions")
+        for name, conclusion in POST_JOB_RESULTS.items():
+            job = "post-" + {"ENV_FAILURE": "env-failure"}.get(name, name.lower().replace("_", "-"))
+            if expected["jobs"].get(job, {}).get("conclusion") != conclusion:
+                raise CompatibilityError(f"Official {job} did not reach its expected {conclusion} conclusion")
     keys = ["conclusion", "jobs", "observations"]
     left = {key: expected[key] for key in keys}
     right = {key: actual[key] for key in keys}

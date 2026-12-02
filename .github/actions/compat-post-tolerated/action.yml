@@ -1,0 +1,14 @@
+name: compat-post-tolerated
+description: Observe nested cleanup conclusions
+inputs:
+  allow_failure:
+    description: Whether the embedded cleanup failure is tolerated
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/compat-post
+      continue-on-error: ${{ inputs.allow_failure == 'true' }}
+      with:
+        marker: nested-tolerated-fail
+        fail_post: 'true'

@@ -189,3 +189,34 @@ The retained job records also expose a separate runtime/annotation gap: the
 official runner reports that this Node 20 action is forced to Node 24, while
 Chimera omits that warning. All private action observations and step conclusions
 match; the original annotation difference remains in the collected evidence.
+
+## Post-action validation
+
+Suite version 5 records reverse cleanup ordering, action-specific saved state,
+multiple post failures, prior main failure, post-if conditions, nested composites,
+and tolerated top-level/embedded cleanup failures. It validates job conclusions
+through downstream `needs`. Remote pre actions verify that cleanup is registered
+when pre starts, even if main never runs. A separate environment-expression failure
+checks that continue-on-error does not suppress errors before a handler starts.
+Expected reference order, state and job results are mandatory in the collector;
+older retained suite versions remain readable.
+
+The `cancellation_only` dispatch input runs only `post-cancellation`. Use the same
+full fixture SHA on both pools and a new 32-character lowercase hexadecimal
+`comparison_id`. Its long main action saves state and writes
+`RUNNER_TEMP/compat-post-ready-COMPARISON_ID`. After verifying that marker belongs
+to this run and that the job is running on the selected pool, cancel that exact
+run through GitHub. Collect both completed runs with the commands above. Verify
+cancelled run/job conclusions, the cancelled main step, then cleanup order
+`cancel-wait`, `cancel-only`, `cancel-final`; success/failure-only cleanup must be
+absent. Compare the state and observations as well as job/step conclusions.
+This exercises cancellation handoff and cleanup, while process signal escalation
+remains tracked by #16. Dedicated runner pools are required; cancellation must
+never target an unrelated run.
+
+The post timeout probe uses two 40-second embedded cleanups inside an action with
+a one-minute timeout. Both child cleanups share the parent deadline. The second
+cleanup is interrupted, the composite post fails, and a separate job-level cleanup
+still runs. Continue-on-error expressions are evaluated only for failures, in the
+appropriate job/composite input scope. Local tests also verify an expired deadline
+starts no further child handler and that cancellation cleanup is awaited.

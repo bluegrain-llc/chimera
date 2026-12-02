@@ -1,0 +1,19 @@
+name: compat-post-inner
+description: Observe nested cleanup conclusions
+inputs:
+  prefix:
+    description: Unique observation prefix
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/compat-post-failure
+      with:
+        marker: ${{ format('{0}-failure', inputs.prefix) }}
+    - uses: ./.github/actions/compat-post-success
+      with:
+        marker: ${{ format('{0}-success', inputs.prefix) }}
+    - uses: ./.github/actions/compat-post
+      with:
+        marker: ${{ format('{0}-fail', inputs.prefix) }}
+        fail_post: 'true'

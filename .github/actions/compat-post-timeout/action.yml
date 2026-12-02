@@ -1,0 +1,13 @@
+name: Composite cleanup timeout probe
+description: Two individually short cleanups that exceed one shared action timeout
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/compat-post
+      with:
+        marker: timeout-one
+        post_wait: '40'
+    - uses: ./.github/actions/compat-post
+      with:
+        marker: timeout-two
+        post_wait: '40'

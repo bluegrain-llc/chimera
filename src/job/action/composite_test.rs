@@ -69,6 +69,7 @@ impl Rig {
             docker_resources: None,
             node_runtimes: &self.node_runtimes,
             job: &self.job,
+            deadline: tokio::time::Instant::now() + step.timeout(),
         };
         let base_env = HashMap::from([(
             "GITHUB_STATE".to_string(),
@@ -95,6 +96,7 @@ impl Rig {
             docker_resources: None,
             node_runtimes: &self.node_runtimes,
             job: &self.job,
+            deadline: tokio::time::Instant::now() + step.timeout(),
         };
         run_composite_post(&ctx, step, &mut self.state).await
     }
@@ -388,6 +390,7 @@ fn embedded_post(rig: &Rig, condition: &str) -> EmbeddedPost {
         &main_step,
         &rig.tmp.path().join("missing-action"),
         condition.into(),
+        &HashMap::new(),
         &HashMap::new(),
     )
 }
@@ -792,4 +795,80 @@ async fn local_and_docker_actions_give_a_composite_no_pre() {
         make_composite_metadata("- uses: ./.github/actions/local\n- uses: docker://alpine:3.19");
 
     assert!(!has_pre(tmp.path(), &metadata).await);
+}
+
+#[tokio::test]
+async fn action_deadline_cancels_and_awaits_running_cleanup() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    let rig = Rig::new();
+    let ctx = CompositeContext {
+        workspace: &rig.workspace,
+        log_sender: rig.logger.sender(),
+        action_cache: &rig.cache,
+        access_token: "fake-token",
+        docker_resources: None,
+        node_runtimes: &rig.node_runtimes,
+        job: &rig.job,
+        deadline: tokio::time::Instant::now() + Duration::from_millis(10),
+    };
+    let finished = Arc::new(AtomicBool::new(false));
+    let done = finished.clone();
+    let result = run_with_deadline(&ctx, &CancellationToken::new(), |token| async move {
+        token.cancelled().await;
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        done.store(true, Ordering::SeqCst);
+        Ok(StepResult {
+            conclusion: StepConclusion::Succeeded,
+        })
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.conclusion, StepConclusion::Failed);
+    assert!(finished.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn expired_action_deadline_does_not_start_more_cleanup() {
+    let rig = Rig::new();
+    let ctx = CompositeContext {
+        workspace: &rig.workspace,
+        log_sender: rig.logger.sender(),
+        action_cache: &rig.cache,
+        access_token: "fake-token",
+        docker_resources: None,
+        node_runtimes: &rig.node_runtimes,
+        job: &rig.job,
+        deadline: tokio::time::Instant::now(),
+    };
+    let result = run_with_deadline(&ctx, &CancellationToken::new(), |_| async {
+        panic!("cleanup ran after the shared deadline");
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.conclusion, StepConclusion::Failed);
+}
+
+#[tokio::test]
+async fn cancellation_takes_precedence_when_the_action_deadline_expires() {
+    let rig = Rig::new();
+    rig.job.cancel.request(Duration::from_secs(10));
+    let ctx = CompositeContext {
+        workspace: &rig.workspace,
+        log_sender: rig.logger.sender(),
+        action_cache: &rig.cache,
+        access_token: "fake-token",
+        docker_resources: None,
+        node_runtimes: &rig.node_runtimes,
+        job: &rig.job,
+        deadline: tokio::time::Instant::now(),
+    };
+    let result = run_with_deadline(&ctx, &CancellationToken::new(), |_| async {
+        panic!("expired cleanup ran");
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.conclusion, StepConclusion::Cancelled);
 }
