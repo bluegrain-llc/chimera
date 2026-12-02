@@ -69,8 +69,7 @@ pub async fn report_setup_failure(
             job_id,
             JobConclusion::Failed,
             &serde_json::json!({}),
-            &[],
-            None,
+            Default::default(),
         )
         .await
         .context("completing job as failed")?;

@@ -10,6 +10,8 @@ where
     S: Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin,
 {
     let mut assembler = LineAssembler::default();
+    let stdout_processor = processor.fork_stream();
+    let stderr_processor = processor.fork_stream();
     while let Some(frame) = stream.next().await {
         let output = match frame {
             Ok(output) => output,
@@ -18,12 +20,23 @@ where
                 break;
             }
         };
+        let processor = if matches!(output, LogOutput::StdErr { .. }) {
+            &stderr_processor
+        } else {
+            &stdout_processor
+        };
         for line in assembler.push(output) {
             processor.process_line(&line).await;
         }
     }
-    for line in assembler.finish() {
-        processor.process_line(&line).await;
+    for (line, processor) in assembler
+        .finish()
+        .into_iter()
+        .zip([&stdout_processor, &stderr_processor])
+    {
+        if let Some(line) = line {
+            processor.process_line(&line).await;
+        }
     }
 }
 
@@ -56,12 +69,8 @@ impl LineAssembler {
     }
 
     /// Returns the unterminated last line of each stream.
-    fn finish(self) -> Vec<String> {
-        [self.stdout, self.stderr]
-            .into_iter()
-            .filter(|buffer| !buffer.is_empty())
-            .map(|buffer| decode_line(&buffer))
-            .collect()
+    fn finish(self) -> [Option<String>; 2] {
+        [self.stdout, self.stderr].map(|buffer| (!buffer.is_empty()).then(|| decode_line(&buffer)))
     }
 }
 

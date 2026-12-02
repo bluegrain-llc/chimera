@@ -1,0 +1,184 @@
+{
+  "source": "https://github.com/actions/runner/tree/d1eb12d4b115c301201de27d667284e1a80f2ab5",
+  "runtime": ".NET 8.0.33",
+  "cases": [
+    {
+      "bytes": "",
+      "expected": {
+        "ok": true,
+        "result": null
+      }
+    },
+    {
+      "bytes": "Ly8gY29tbWVudCBvbmx5",
+      "expected": {
+        "ok": true,
+        "result": null
+      }
+    },
+    {
+      "bytes": "LyogdW5maW5pc2hlZA==",
+      "expected": {
+        "ok": false,
+        "error": "JsonReaderException",
+        "message": "Unexpected end while parsing comment. Path '', line 1, position 13."
+      }
+    },
+    {
+      "bytes": "LyogdG9wICovIHsicHJvYmxlbU1hdGNoZXIiOltdIC8qIHRhaWwgKi99IC8vIGRvbmU=",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "e3Byb2JsZW1NYXRjaGVyOlt7b3duZXI6J3gnLHBhdHRlcm46W3tyZWdleHA6JyguKiknLG1lc3NhZ2U6MSx9LF0sfSxdfQ==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "x"
+        ]
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W10sfQ==",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "eydwcm9ibGVtTWF0Y2hlcic6W119",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W3sib3duZXIiOiJ4IiwicGF0dGVybiI6W3sicmVnZXhwIjoiXihhLGIvL3gpJCIsIm1lc3NhZ2UiOjF9XX1dfQ==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "x"
+        ]
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W3sib3duZXIiOiJpdCdzIiwicGF0dGVybiI6W3sicmVnZXhwIjoiKFxcdyspIiwibWVzc2FnZSI6MX1dfV19",
+      "expected": {
+        "ok": true,
+        "result": [
+          "it's"
+        ]
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W3sib3duZXIiOiJpdFwncyIsInBhdHRlcm4iOlt7InJlZ2V4cCI6IiguKikiLCJtZXNzYWdlIjoxfV19XX0=",
+      "expected": {
+        "ok": true,
+        "result": [
+          "it's"
+        ]
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W3sib3duZXIiOiJsaW5lCmJyZWFrIiwicGF0dGVybiI6W3sicmVnZXhwIjoiKC4qKSIsIm1lc3NhZ2UiOjF9XX1dfQ==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "line\nbreak"
+        ]
+      }
+    },
+    {
+      "bytes": "e3Byb2JsZW0tTWF0Y2hlcjogW119",
+      "expected": {
+        "ok": false,
+        "error": "JsonReaderException",
+        "message": "Invalid JavaScript property identifier character: -. Path '', line 1, position 8."
+      }
+    },
+    {
+      "bytes": "eyJpZ25vcmVkIjp7Im1lc3NhZ2UiOiJ0ZXh0IiwibG9vcCI6Im5vdCBib29sZWFuIn0sInByb2JsZW1NYXRjaGVyIjpbXX0=",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W251bGxdfQ==",
+      "expected": {
+        "ok": false,
+        "error": "NullReferenceException",
+        "message": "Object reference not set to an instance of an object."
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W119IGV4dHJh",
+      "expected": {
+        "ok": false,
+        "error": "JsonReaderException",
+        "message": "Additional text encountered after finished reading JSON content: e. Path '', line 1, position 22."
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W10sLyogY29tbWVudCAqL30=",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "eyJwcm9ibGVtTWF0Y2hlciI6W10gLy9hCiwgfQ==",
+      "expected": {
+        "ok": true,
+        "result": []
+      }
+    },
+    {
+      "bytes": "77u/eyJwcm9ibGVtTWF0Y2hlciI6W3sib3duZXIiOiJlbmNvZGVkIiwicGF0dGVybiI6W3sicmVnZXhwIjoiKC4qKSIsIm1lc3NhZ2UiOjF9XX1dfQ==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "encoded"
+        ]
+      }
+    },
+    {
+      "bytes": "//57ACIAcAByAG8AYgBsAGUAbQBNAGEAdABjAGgAZQByACIAOgBbAHsAIgBvAHcAbgBlAHIAIgA6ACIAZQBuAGMAbwBkAGUAZAAiACwAIgBwAGEAdAB0AGUAcgBuACIAOgBbAHsAIgByAGUAZwBlAHgAcAAiADoAIgAoAC4AKgApACIALAAiAG0AZQBzAHMAYQBnAGUAIgA6ADEAfQBdAH0AXQB9AA==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "encoded"
+        ]
+      }
+    },
+    {
+      "bytes": "/v8AewAiAHAAcgBvAGIAbABlAG0ATQBhAHQAYwBoAGUAcgAiADoAWwB7ACIAbwB3AG4AZQByACIAOgAiAGUAbgBjAG8AZABlAGQAIgAsACIAcABhAHQAdABlAHIAbgAiADoAWwB7ACIAcgBlAGcAZQB4AHAAIgA6ACIAKAAuACoAKQAiACwAIgBtAGUAcwBzAGEAZwBlACIAOgAxAH0AXQB9AF0AfQ==",
+      "expected": {
+        "ok": true,
+        "result": [
+          "encoded"
+        ]
+      }
+    },
+    {
+      "bytes": "//4AAHsAAAAiAAAAcAAAAHIAAABvAAAAYgAAAGwAAABlAAAAbQAAAE0AAABhAAAAdAAAAGMAAABoAAAAZQAAAHIAAAAiAAAAOgAAAFsAAAB7AAAAIgAAAG8AAAB3AAAAbgAAAGUAAAByAAAAIgAAADoAAAAiAAAAZQAAAG4AAABjAAAAbwAAAGQAAABlAAAAZAAAACIAAAAsAAAAIgAAAHAAAABhAAAAdAAAAHQAAABlAAAAcgAAAG4AAAAiAAAAOgAAAFsAAAB7AAAAIgAAAHIAAABlAAAAZwAAAGUAAAB4AAAAcAAAACIAAAA6AAAAIgAAACgAAAAuAAAAKgAAACkAAAAiAAAALAAAACIAAABtAAAAZQAAAHMAAABzAAAAYQAAAGcAAABlAAAAIgAAADoAAAAxAAAAfQAAAF0AAAB9AAAAXQAAAH0AAAA=",
+      "expected": {
+        "ok": true,
+        "result": [
+          "encoded"
+        ]
+      }
+    },
+    {
+      "bytes": "AAD+/wAAAHsAAAAiAAAAcAAAAHIAAABvAAAAYgAAAGwAAABlAAAAbQAAAE0AAABhAAAAdAAAAGMAAABoAAAAZQAAAHIAAAAiAAAAOgAAAFsAAAB7AAAAIgAAAG8AAAB3AAAAbgAAAGUAAAByAAAAIgAAADoAAAAiAAAAZQAAAG4AAABjAAAAbwAAAGQAAABlAAAAZAAAACIAAAAsAAAAIgAAAHAAAABhAAAAdAAAAHQAAABlAAAAcgAAAG4AAAAiAAAAOgAAAFsAAAB7AAAAIgAAAHIAAABlAAAAZwAAAGUAAAB4AAAAcAAAACIAAAA6AAAAIgAAACgAAAAuAAAAKgAAACkAAAAiAAAALAAAACIAAABtAAAAZQAAAHMAAABzAAAAYQAAAGcAAABlAAAAIgAAADoAAAAxAAAAfQAAAF0AAAB9AAAAXQAAAH0=",
+      "expected": {
+        "ok": true,
+        "result": [
+          "encoded"
+        ]
+      }
+    }
+  ]
+}

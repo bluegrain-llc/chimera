@@ -1,0 +1,29 @@
+This probe runs the actual `Runner.Worker` assembly and .NET runtime bundled with
+[runner v2.338.2](https://github.com/actions/runner/tree/d1eb12d4b115c301201de27d667284e1a80f2ab5).
+It is an optional fixture verification tool; Rust builds and CI use the recorded
+fixtures and do not require .NET.
+
+With an extracted official Linux runner and a .NET 8 SDK, run from the repository:
+
+```sh
+python3 tools/check_matcher_fixtures.py \
+  --runner-dir /path/to/official-runner \
+  --dotnet /path/to/dotnet-sdk/dotnet \
+  --output /path/to/new-evidence-directory
+```
+
+The output directory must be new. The tool builds outside the checkout, loads the
+runner's assemblies through its original dependency manifest and bundled runtime,
+and rejects a mismatched assembly or runtime version. It checks regex captures,
+configuration validation and conversions, positive timeout selection inputs, and
+the case equivalence table and Unicode property ranges. Matcher-file cases use
+the official IOUtil loader, including JSON extensions and encoding detection.
+Output color cases read the compiled OutputManager prefix and regex, including
+its NUL-prefixed behavior. Serializer error text contains JSON input positions;
+for rejected configurations the verifier compares the exception type. It retains
+the build log, invocation, and versioned verification result.
+
+The regex fixture includes UTF-16 captures from valid supplementary characters.
+Lone surrogate input cannot arrive through Chimera's UTF-8 line reader or be
+represented by `serde_json`, so that input is excluded from Rust fixtures. This is
+source and runtime validation, separate from the live workflow comparisons.

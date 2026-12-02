@@ -11,6 +11,7 @@ fn in_progress_record_json_shape() {
         name: Some("Run tests".into()),
         order: Some(1),
         log: None,
+        issue_summary: None,
     };
 
     let json: serde_json::Value = serde_json::to_value(&record).unwrap();
@@ -31,6 +32,7 @@ fn completed_record_with_result() {
         name: Some("Run tests".into()),
         order: Some(1),
         log: Some(TimelineLogRef { id: 42 }),
+        issue_summary: None,
     };
 
     let json: serde_json::Value = serde_json::to_value(&record).unwrap();

@@ -387,13 +387,7 @@ async fn start_and_stream_logs(
 
     let timeout = step.timeout();
 
-    let processor = OutputProcessor::new(
-        log_sender.clone(),
-        job_state.masks.clone(),
-        job_state.debug_enabled,
-        command_policy,
-    );
-
+    let processor = OutputProcessor::for_job(log_sender.clone(), job_state, command_policy);
     let stream_task = {
         let processor = processor.clone();
         let docker = docker.clone();

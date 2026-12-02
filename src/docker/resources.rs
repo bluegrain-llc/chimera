@@ -442,6 +442,13 @@ impl JobDockerResources {
         self.default_shell
     }
 
+    pub fn issue_path_mappings(&self) -> Vec<(String, PathBuf)> {
+        self.path_mappings
+            .iter()
+            .map(|(host, container)| (container.clone(), host.clone()))
+            .collect()
+    }
+
     /// Remap a host path to its container-internal equivalent using bind mount mappings.
     pub fn remap_to_container_path(&self, host_path: &Path) -> Option<String> {
         for (host_prefix, container_prefix) in &self.path_mappings {

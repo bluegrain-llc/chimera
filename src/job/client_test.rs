@@ -130,8 +130,7 @@ async fn complete_job_sends_conclusion_and_outputs() {
             "job-1",
             super::JobConclusion::Succeeded,
             &serde_json::json!({}),
-            &[],
-            None,
+            Default::default(),
         )
         .await
         .unwrap();
@@ -197,6 +196,7 @@ async fn update_timeline_sends_patch() {
         name: Some("Run tests".into()),
         order: Some(1),
         log: None,
+        issue_summary: None,
     }];
 
     client
@@ -297,8 +297,7 @@ async fn complete_job_retries_transient_failures() {
             "job-1",
             super::JobConclusion::Succeeded,
             &serde_json::json!({}),
-            &[],
-            None,
+            Default::default(),
         )
         .await;
 
@@ -322,8 +321,7 @@ async fn complete_job_does_not_retry_client_errors() {
             "job-1",
             super::JobConclusion::Failed,
             &serde_json::json!({}),
-            &[],
-            None,
+            Default::default(),
         )
         .await
         .context("completing job")
@@ -355,8 +353,10 @@ async fn complete_job_publishes_environment_url_including_explicit_empty_string(
                 "job-1",
                 JobConclusion::Succeeded,
                 &serde_json::json!({}),
-                &[],
-                Some(url),
+                CompletionMetadata {
+                    environment_url: Some(url),
+                    ..Default::default()
+                },
             )
             .await
             .unwrap();

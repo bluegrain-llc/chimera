@@ -1,0 +1,567 @@
+{
+  "source": "https://github.com/actions/runner/tree/d1eb12d4b115c301201de27d667284e1a80f2ab5",
+  "runtime": ".NET 8.0.33",
+  "cases": [
+    {
+      "config": {
+        "ProblemMATCHER": [
+          {
+            "OWNER": "x",
+            "PATTERN": [
+              {
+                "REGEXP": "(.*)",
+                "MESSAGE": "1"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": null,
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Owner must not be empty"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": 1,
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": true,
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ],
+            "severity": null
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ],
+            "severity": 1
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Matcher 'x' contains unexpected default severity '1'"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": null
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Matcher 'x' does not contain any patterns"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": []
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Matcher 'x' does not contain any patterns"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ],
+            "fromPath": null
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1
+              }
+            ],
+            "fromPath": 1
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": "1"
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": null,
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "The property 'message' is set to 1 which is out of range"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": 1,
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "The property 'message' is set to 1 which is out of range"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": true,
+                "message": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "The property 'message' is set to 1 which is out of range"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": "1"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1.2
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1.5
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "The property 'message' is set to 2 which is out of range"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": -1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "The property 'message' is set to -1 which is out of range"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": null
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "At least one pattern must set 'message'"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1,
+                "loop": "false"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1,
+                "loop": "true"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Only the last pattern in a multiline matcher may set 'loop'"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1,
+                "loop": 0
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": true,
+        "result": [
+          {
+            "file": null,
+            "line": null,
+            "column": null,
+            "severity": null,
+            "code": null,
+            "message": "abc",
+            "fromPath": null
+          }
+        ]
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1,
+                "loop": 1
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "ArgumentException",
+        "message": "Only the last pattern in a multiline matcher may set 'loop'"
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          {
+            "owner": "x",
+            "pattern": [
+              {
+                "regexp": "(.*)",
+                "message": 1,
+                "loop": null
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "JsonSerializationException",
+        "message": "Error converting value {null} to type 'System.Boolean'. Path 'config.problemMatcher[0].pattern[0].loop', line 1, position 120."
+      }
+    },
+    {
+      "config": {
+        "problemMatcher": [
+          null
+        ]
+      },
+      "expected": {
+        "ok": false,
+        "error": "NullReferenceException",
+        "message": "Object reference not set to an instance of an object."
+      }
+    }
+  ]
+}

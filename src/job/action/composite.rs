@@ -353,7 +353,7 @@ async fn conclusion_of(result: Result<StepResult>, log_sender: &LogSender) -> St
     match result {
         Ok(result) => result.conclusion,
         Err(e) => {
-            log_sender.send(format!("##[error]{e:#}")).await;
+            log_sender.error(format!("{e:#}")).await;
             StepConclusion::Failed
         }
     }
@@ -714,6 +714,7 @@ async fn run_nested_script(
                 ctx.log_sender,
                 timeout,
                 cancel_token,
+                crate::job::execute::ProcessKind::Script,
             )
             .await
         }
@@ -758,7 +759,7 @@ async fn run_script_in_container(
         log_sender,
         timeout,
         cancel_token,
-        job_state.debug_enabled,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
 }
@@ -942,7 +943,7 @@ async fn timed_out(ctx: &CompositeContext<'_>) -> Result<StepResult> {
         StepConclusion::Cancelled
     } else {
         ctx.log_sender
-            .send("##[error]The action has timed out.".to_string())
+            .error("The action has timed out.".to_string())
             .await;
         StepConclusion::Failed
     };

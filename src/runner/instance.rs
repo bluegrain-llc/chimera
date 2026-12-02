@@ -502,8 +502,11 @@ impl Runner {
                 &manifest.plan.job_id,
                 conclusion,
                 &outputs_payload,
-                &[],
-                result.environment_url.as_deref(),
+                crate::job::client::CompletionMetadata {
+                    step_results: &result.step_results,
+                    annotations: &result.annotations,
+                    environment_url: result.environment_url.as_deref(),
+                },
             )
             .await
             .context("completing job")?;
