@@ -84,6 +84,12 @@ REQUIRED_BY_VERSION[7] = REQUIRED_BY_VERSION[6] | {
 } | {"command-invalid-cleanup-" + mode for mode in ("output","echo","file","pattern","insecure")}
 
 
+REQUIRED_BY_VERSION[8] = REQUIRED_BY_VERSION[7] | {
+    "summary-" + mode for mode in ("first", "overwrite", "delete", "empty", "oversize", "processing")
+} | {"summary-node-" + marker + "-" + stage
+     for marker in ("standalone", "nested") for stage in ("pre", "main", "post")}
+
+
 def collect_deployments(repo, commit, engine, comparison_id, output):
     """Keep service evidence for environments unique to this comparison/engine."""
     if not isinstance(comparison_id, str) or not re.fullmatch(r"[0-9a-f]{32}", comparison_id):

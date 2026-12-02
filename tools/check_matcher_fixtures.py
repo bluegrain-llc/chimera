@@ -2,6 +2,7 @@
 """Compare matcher fixtures to the pinned official runner's installed assemblies."""
 
 import argparse
+import base64
 import json
 from pathlib import Path
 import re
@@ -70,6 +71,22 @@ def check_fixtures(command):
     if responses != [{"ok": True, "result": expected} for _, expected in colors]:
         raise RuntimeError(f"Native output color stripping changed: {responses}")
     counts["output_color"] = len(colors)
+    summary_cases = json.loads((ROOT / "tests/fixtures/summary_file_native.json").read_text())["cases"]
+    requests = []
+    for case in summary_cases:
+        payload = case.get("bytes")
+        if payload is None:
+            text = case.get("text", "")
+            if "repeat" in case:
+                text = case["repeat"]["text"] * case["repeat"]["count"]
+            payload = base64.b64encode(text.encode()).decode()
+        requests.append({"op":"summaryFile", "bytes":payload,
+                         **{key:case[key] for key in ("mode", "masks", "results", "embedded") if key in case}})
+    responses = invoke(command, requests)
+    for case, response in zip(summary_cases, responses):
+        if response != {"ok":True, "result":case["expected"]}:
+            raise RuntimeError(f"Native summary processing changed: {case['name']}; observed: {response}")
+    counts["summary"] = len(summary_cases)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")

@@ -54,7 +54,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":7,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":8,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -980,3 +980,30 @@ jobs:
           CAPS: ${{ needs.command-caps.result }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"command-results","value":{key:os.environ[key] for key in ["COMMANDS","INVALID","OPT_IN","ISOLATION","CAPS"]}}))'
+
+  summaries:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned summary fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Write and mask multiline summary
+        run: python3 tests/compatibility/summary_probe.py first
+      - name: Overwrite summary
+        run: python3 tests/compatibility/summary_probe.py overwrite
+      - name: Delete summary
+        run: python3 tests/compatibility/summary_probe.py delete
+      - name: Leave summary empty
+        run: python3 tests/compatibility/summary_probe.py empty
+      - name: Node lifecycle summaries
+        uses: bluegrain-llc/chimera/.github/actions/compat-summary@fceb29a719c09d92ed6880727a5d2cdc5e1b2748
+      - name: Nested summaries
+        uses: bluegrain-llc/chimera/.github/actions/compat-summary-composite@fceb29a719c09d92ed6880727a5d2cdc5e1b2748
+      - name: Oversized summary remains a successful step
+        run: python3 tests/compatibility/summary_probe.py oversize
+      - name: Summary processing error remains a successful step
+        run: python3 tests/compatibility/summary_probe.py processing

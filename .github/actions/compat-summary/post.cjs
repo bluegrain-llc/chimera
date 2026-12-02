@@ -1,0 +1,1 @@
+require('./summary.cjs')('post');

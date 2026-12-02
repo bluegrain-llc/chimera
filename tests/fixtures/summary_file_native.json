@@ -1,0 +1,345 @@
+{
+  "source": "https://github.com/actions/runner/blob/d1eb12d4b115c301201de27d667284e1a80f2ab5/src/Runner.Worker/FileCommandManager.cs#L221",
+  "runtime": ".NET8.0.33; actual CreateStepSummaryCommand; proxy captures only context publication calls",
+  "cases": [
+    {
+      "name": "plain-unclosed-line",
+      "text": "# Heading\ntext",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 15,
+            "sha256": "7ba0ce654abc728b39d12f84e238a44dfce4a57d45e082958e68cafd353f98ac"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "crlf",
+      "text": "a\r\nb\r\n",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 4,
+            "sha256": "911169ddaaf146aff539f58c26c489af3b892dff0fe283c1c264c65ae5aa59a2"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "bare-cr-and-empty-lines",
+      "text": "a\r\rb\n\n",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 6,
+            "sha256": "6b628ed55871130e689633f4dd5980dde47e308e5c352784162796e56b73863c"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "empty",
+      "text": "",
+      "expected": {
+        "queued": [],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "missing",
+      "mode": "missing",
+      "text": "unused",
+      "expected": {
+        "queued": [],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "directory",
+      "mode": "directory",
+      "text": "unused",
+      "expected": {
+        "queued": [],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "bom-only",
+      "bytes": "77u/",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 0,
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "invalid-utf8",
+      "bytes": "Yf9i",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 6,
+            "sha256": "fbd11afb8989888bd4d2a4eb5021ade171ab8b1e0e0033da75ca967b1b0ec3fc"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "utf8-bom",
+      "bytes": "77u/w6kNCg==",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 3,
+            "sha256": "edd3a863872a04239eb29ad4bc12fc892b3d4ae57cc7e786a3697816f8e141c2"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "utf-16-le",
+      "bytes": "//492ADeDQAKAGwAYQBzAHQA",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 10,
+            "sha256": "864585d238275448f18a6069250024977109f68e648e6d2d68ef888899009060"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "utf-16-be",
+      "bytes": "/v/YPd4AAA0ACgBsAGEAcwB0",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 10,
+            "sha256": "864585d238275448f18a6069250024977109f68e648e6d2d68ef888899009060"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "utf-32-le",
+      "bytes": "//4AAAD2AQANAAAACgAAAGwAAABhAAAAcwAAAHQAAAA=",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 10,
+            "sha256": "864585d238275448f18a6069250024977109f68e648e6d2d68ef888899009060"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "utf-32-be",
+      "bytes": "AAD+/wAB9gAAAAANAAAACgAAAGwAAABhAAAAcwAAAHQ=",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 10,
+            "sha256": "864585d238275448f18a6069250024977109f68e648e6d2d68ef888899009060"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "odd-utf16",
+      "bytes": "//54AP8=",
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 5,
+            "sha256": "e9978a2ddf0afadb7110966cfc68d3d166d183d4b33ad4d0320794cd40cc1337"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "masked",
+      "text": "token-sensitive\nlast",
+      "masks": [
+        "token-sensitive"
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 9,
+            "sha256": "9ab71ca14e902ddf3ae0bb1ebc16f61c9de0f62d2cf469dfe99705adefdb73fd"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "results-standalone",
+      "text": "summary",
+      "results": true,
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 8,
+            "sha256": "264f1497580860d4381e24d976a63c1dd8965bc48eb729864cd484e9aa0eecc0"
+          },
+          {
+            "channel": "results",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "11111111-1111-1111-1111-111111111111",
+            "length": 8,
+            "sha256": "264f1497580860d4381e24d976a63c1dd8965bc48eb729864cd484e9aa0eecc0"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "results-embedded",
+      "text": "child summary",
+      "results": true,
+      "embedded": true,
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "22222222-2222-2222-2222-222222222222",
+            "identity": "Checks.Step.Summary",
+            "length": 14,
+            "sha256": "d6011be1925149f6761500f1321b5f43262c584f84f30840b6294257e93f9f9b"
+          },
+          {
+            "channel": "results",
+            "name": "22222222-2222-2222-2222-222222222222",
+            "identity": "22222222-2222-2222-2222-222222222222",
+            "length": 14,
+            "sha256": "d6011be1925149f6761500f1321b5f43262c584f84f30840b6294257e93f9f9b"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "size-boundary",
+      "repeat": {
+        "text": "x",
+        "count": 1048576
+      },
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 1048577,
+            "sha256": "eb92ca55ea07796e15fde2c54bbda31bdaed01130013c4ecb7ba9fd41533afd4"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "oversized",
+      "repeat": {
+        "text": "x",
+        "count": 1048577
+      },
+      "expected": {
+        "queued": [],
+        "issues": [
+          {
+            "type": "Error",
+            "message": "$GITHUB_STEP_SUMMARY upload aborted, supports content up to a size of 1024k, got 1024k. For more information see: https://docs.github.com/actions/using-workflows/workflow-commands-for-github-actions#adding-a-markdown-summary"
+          }
+        ],
+        "result": null
+      }
+    },
+    {
+      "name": "scrubbed-processing-failure",
+      "text": "content",
+      "mode": "scrubbed-directory",
+      "expected": {
+        "queued": [],
+        "issues": [
+          {
+            "type": "Error",
+            "message": "Failed to create step summary using 'GITHUB_STEP_SUMMARY': Access to the path '<ROOT>/summary-scrubbed' is denied."
+          }
+        ],
+        "result": null
+      }
+    }
+  ]
+}

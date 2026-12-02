@@ -84,6 +84,15 @@ pub async fn run_node_action(
             "running node action in container"
         );
 
+        let summary = crate::job::summary::runtime::Scope::begin(
+            job_state.summary_publisher.as_ref(),
+            &job_state.masks,
+            workspace,
+            &mut env,
+            &step.id,
+            true,
+        )
+        .await?;
         let result = crate::docker::exec::docker_exec(
             resources.docker(),
             container_id,
@@ -97,6 +106,7 @@ pub async fn run_node_action(
             crate::job::execute::ProcessKind::Action,
         )
         .await;
+        crate::job::summary::runtime::Scope::complete(summary, log_sender).await;
 
         rekey_action_state(job_state, step);
         return result;
@@ -117,6 +127,15 @@ pub async fn run_node_action(
 
     let script_path_str = script_path.to_string_lossy();
     let node_path_str = node_runtimes.resolve(node_major).to_string_lossy();
+    let summary = crate::job::summary::runtime::Scope::begin(
+        job_state.summary_publisher.as_ref(),
+        &job_state.masks,
+        workspace,
+        &mut env,
+        &step.id,
+        false,
+    )
+    .await?;
     let result = run_process(
         &node_path_str,
         &[OsStr::new(script_path_str.as_ref())],
@@ -129,6 +148,7 @@ pub async fn run_node_action(
         crate::job::execute::ProcessKind::Action,
     )
     .await;
+    crate::job::summary::runtime::Scope::complete(summary, log_sender).await;
 
     rekey_action_state(job_state, step);
     result

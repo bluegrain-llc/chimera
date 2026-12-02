@@ -312,6 +312,7 @@ async fn run_sub_step(
             let inputs = sub_step.inputs(&expression_env, job_state, Some(own_env))?;
             let nested_step = nested_action_step(
                 sub_step,
+                job_state.embedded_step_id(&sub_step.key),
                 uses,
                 inputs,
                 own_env.clone(),
@@ -682,6 +683,17 @@ async fn run_nested_script(
     let shell = Shell::resolve(sub_step.string("shell").as_deref(), fallback)?;
     let script_file = write_script_file(ctx.workspace, &shell, &resolved_script)?;
 
+    let step_id = job_state.embedded_step_id(&sub_step.key);
+    let mut env = env.clone();
+    let summary = crate::job::summary::runtime::Scope::begin(
+        job_state.summary_publisher.as_ref(),
+        &job_state.masks,
+        ctx.workspace,
+        &mut env,
+        &step_id,
+        job_container.is_some(),
+    )
+    .await?;
     let result = match job_container {
         Some(resources) => {
             run_script_in_container(
@@ -690,7 +702,7 @@ async fn run_nested_script(
                 &script_file,
                 raw_workdir.as_deref(),
                 job_state,
-                env,
+                &env,
                 ctx.log_sender,
                 timeout,
                 cancel_token,
@@ -708,7 +720,7 @@ async fn run_nested_script(
             run_process(
                 program,
                 &args,
-                env,
+                &env,
                 &working_dir,
                 job_state,
                 ctx.log_sender,
@@ -719,6 +731,7 @@ async fn run_nested_script(
             .await
         }
     };
+    crate::job::summary::runtime::Scope::complete(summary, ctx.log_sender).await;
 
     let _ = std::fs::remove_file(&script_file);
     result
@@ -768,13 +781,14 @@ async fn run_script_in_container(
 /// as the step's environment, so it wins over the job's env like any step's.
 fn nested_action_step(
     sub_step: &SubStep,
+    id: String,
     uses: &str,
     inputs: HashMap<String, String>,
     own_env: HashMap<String, String>,
     timeout: Duration,
 ) -> Step {
     Step {
-        id: uuid::Uuid::new_v4().to_string(),
+        id,
         display_name: uses.to_string(),
         reference: StepReference {
             name: uses.to_string(),
@@ -1191,7 +1205,14 @@ async fn run_nested_pre(
         job_state,
         scope.step.environment.as_ref(),
     )?);
-    let nested_step = nested_action_step(sub_step, uses, inputs, own_env, scope.step.timeout());
+    let nested_step = nested_action_step(
+        sub_step,
+        job_state.embedded_step_id(&sub_step.key),
+        uses,
+        inputs,
+        own_env,
+        scope.step.timeout(),
+    );
     if let Some(condition) = post_condition(&metadata) {
         register_post(
             job_state,

@@ -4,6 +4,7 @@
     <Reference Include="Runner.Worker"><HintPath>$(RunnerBin)/Runner.Worker.dll</HintPath></Reference>
     <Reference Include="Runner.Common"><HintPath>$(RunnerBin)/Runner.Common.dll</HintPath></Reference>
     <Reference Include="Runner.Sdk"><HintPath>$(RunnerBin)/Runner.Sdk.dll</HintPath></Reference>
+    <Reference Include="System.Diagnostics.DiagnosticSource"><HintPath>$(RunnerBin)/System.Diagnostics.DiagnosticSource.dll</HintPath></Reference>
     <Reference Include="Sdk"><HintPath>$(RunnerBin)/Sdk.dll</HintPath></Reference>
     <Reference Include="Newtonsoft.Json"><HintPath>$(RunnerBin)/Newtonsoft.Json.dll</HintPath></Reference>
   </ItemGroup>

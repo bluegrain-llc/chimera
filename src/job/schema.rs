@@ -48,7 +48,7 @@ pub struct ActionsEnvironment {
     pub url: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
     #[serde(default)]

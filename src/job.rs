@@ -15,6 +15,7 @@ pub mod output;
 mod outputs;
 pub mod schema;
 pub mod shell;
+pub mod summary;
 pub mod timeline;
 pub mod workspace;
 

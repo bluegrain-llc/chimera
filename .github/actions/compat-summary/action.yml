@@ -1,0 +1,12 @@
+name: Compatibility summary lifecycle
+description: Write summaries from each Node action lifecycle stage
+inputs:
+  marker:
+    description: Identify the invocation in its published summaries
+    default: standalone
+runs:
+  using: node24
+  pre: pre.cjs
+  main: index.cjs
+  post: post.cjs
+  post-if: always()
