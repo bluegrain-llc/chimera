@@ -101,7 +101,9 @@ escaping/conversion and a failing format observed by a dependent job. It checks
 whole contexts with typed matrix and reusable-workflow input handoffs. The local
 composite manifest exercises runner expression parsing directly, including
 `case()` and NaN literals. Context observations record selected stable metadata
-and type checks; secret values and per-run identities are never printed.
+and type checks; secret values and per-run identities are never printed. Whole
+`github` and `secrets` serialization uses synthetic execution tests; live fixtures
+check their identity and selected metadata without serializing credentials.
 
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
 expression types, collection equality, formatting, whole contexts, file hashing and

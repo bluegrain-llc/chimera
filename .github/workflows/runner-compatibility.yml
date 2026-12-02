@@ -129,10 +129,13 @@ jobs:
           WHOLE_ENV: ${{ toJSON(env) }}
           WHOLE_RUNNER: ${{ toJSON(runner) }}
           WHOLE_INPUTS: ${{ toJSON(inputs) }}
-          WHOLE_SECRETS: ${{ toJSON(secrets) }}
+          SECRET_SCOPE: ${{ secrets == secrets && secrets['system.github.token'] == '' && secrets['system.accessToken'] == '' }}
           WHOLE_VARS: ${{ toJSON(vars) }}
           WHOLE_STEPS: ${{ toJSON(steps) }}
-          WHOLE_GITHUB: ${{ toJSON(github) }}
+          GITHUB_SCOPE: ${{ github == github }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
           WHOLE_NEEDS: ${{ toJSON(needs) }}
           WHOLE_MATRIX: ${{ toJSON(matrix) }}
           WHOLE_STRATEGY: ${{ toJSON(strategy) }}
@@ -141,18 +144,18 @@ jobs:
         run: |
           python3 - <<'PYTHON'
           import json,os
-          names=['env','runner','inputs','secrets','vars','steps','github','needs','matrix','strategy','job']
+          names=['env','runner','inputs','vars','steps','needs','matrix','strategy','job']
           values={name:json.loads(os.environ['WHOLE_'+name.upper()]) for name in names}
           result={'objects':{name:isinstance(value,dict) for name,value in values.items()}}
           result['env']=values['env']
           result['runner']={key:values['runner'].get(key) for key in ['os','arch','environment']}
           result['inputs']={key:values['inputs'].get(key) for key in ['containers','live_services']}
           result['input_scope']=values['inputs'].get('engine') in ['official','chimera']
-          result['secrets_exclude_system_tokens']=not any(key.lower() in ['system.github.token','system.accesstoken'] for key in values['secrets'])
+          result['secrets_exclude_system_tokens']=os.environ['SECRET_SCOPE']=='true'
           result['vars_strings']=all(isinstance(value,str) for value in values['vars'].values())
           result['steps']=values['steps']['data']
-          result['github']={key:values['github'].get(key) for key in ['repository','event_name','ref_protected']}
-          result['no_command_files']='output' not in values['github'] and 'GITHUB_OUTPUT' not in values['env']
+          result['github']={'repository':os.environ['GITHUB_REPOSITORY'],'event_name':os.environ['GITHUB_EVENT_NAME'],'ref_protected':os.environ['GITHUB_REF_PROTECTED'],'identity':os.environ['GITHUB_SCOPE']=='true'}
+          result['no_command_files']='GITHUB_OUTPUT' not in values['env']
           result['needs']=values['needs']
           result['matrix']=values['matrix']
           result['strategy']=values['strategy']
