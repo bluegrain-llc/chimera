@@ -16,6 +16,8 @@ public static class SummaryProbe
             using var host=new HostContext("Worker",Path.Combine(directory,"probe.log"));
             foreach(var mask in input["masks"]?.Values<string>()??Enumerable.Empty<string>())
                 host.SecretMasker.AddValue(mask);
+            foreach(var regex in input["regexes"]?.Values<string>()??Enumerable.Empty<string>())
+                host.SecretMasker.AddRegex(regex);
             var variables=new Dictionary<string,VariableValue>();
             if((bool?)input["results"]==true)
                 variables["system.github.results_endpoint"]=new VariableValue("https://results.example.invalid/",false);

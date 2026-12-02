@@ -340,6 +340,108 @@
         ],
         "result": null
       }
+    },
+    {
+      "name": "all-channel-encoded-masking",
+      "text": "summary-9371'\"/&+tail-secret-part\nc3VtbWFyeS05MzcxJyIvJit0YWlsLXNlY3JldC1wYXJ0\nsummary-9371%27%22%2F%26%2Btail-secret-part\n",
+      "masks": [
+        "summary-9371'\"/&+tail-secret-part"
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 12,
+            "sha256": "075174815d9149d2f931ff192e1de38377f6d3935322f669bc73ffc6249a3522"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "overlapping-adjacent-masks",
+      "text": "prefix-ABC-tail-neighbor\n",
+      "masks": [
+        "prefix-ABC",
+        "ABC-tail",
+        "-neighbor"
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 4,
+            "sha256": "e5e61fed291cefe8bd2c2b895b3001e679931c3d93f3597fb5e27b5bcae8f825"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "exact-multiline-values-do-not-mask-individual-summary-lines",
+      "text": "first-secret\nsecond-secret\n",
+      "masks": [
+        "first-secret\nsecond-secret"
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 27,
+            "sha256": "81dde90c28e7bf8a2d9c72a31defd6512a05b789932947e1b6e14e9244ea1c08"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "manifest-regex-masks-summary-lines",
+      "text": "credential-1927\ncredential-3746\npublic\n",
+      "regexes": [
+        "credential-\\d+"
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 15,
+            "sha256": "4b96a5c527de280a097463b41b61cd6053353c8de0e7b433faf0e016b5e271e4"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
+    },
+    {
+      "name": "exact-whitespace-mask",
+      "text": " value-encoded \nvalue-encoded\n",
+      "masks": [
+        " value-encoded "
+      ],
+      "expected": {
+        "queued": [
+          {
+            "channel": "legacy",
+            "name": "11111111-1111-1111-1111-111111111111",
+            "identity": "Checks.Step.Summary",
+            "length": 18,
+            "sha256": "9db345e6c20810f83a7dd471ad34778dad81dc50a7eb9d8936aa12affd01f7fb"
+          }
+        ],
+        "issues": [],
+        "result": null
+      }
     }
   ]
 }

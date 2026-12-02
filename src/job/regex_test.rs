@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn matches_compiled_native_runner_regex_vectors() {
     let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/matcher_regex_native.json"
+        "../../tests/fixtures/matcher_regex_native.json"
     ))
     .unwrap();
     assert_eq!(fixture["runtime"], ".NET 8.0.33");

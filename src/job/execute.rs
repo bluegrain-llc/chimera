@@ -919,7 +919,7 @@ pub async fn run_all_steps(
 ) -> Result<JobExecutionResult> {
     let secrets = job_secrets(manifest);
     let masks = action_cache.secret_masker();
-    add_job_secrets(&masks, manifest, &secrets);
+    masks.add_manifest(manifest)?;
 
     let mut job_state = JobState::new(masks.clone(), secrets, manifest.context_data.clone());
     let culture = manifest
@@ -1675,30 +1675,6 @@ fn survives_cancel(
         ..ExprContext::new(base_env, job_state, job_failed, true)
     };
     super::expression::evaluate_condition(step.condition.as_deref(), &ctx).unwrap_or(false)
-}
-
-/// Masks the job's secrets and its access token, which every step receives as
-/// `ACTIONS_RUNTIME_TOKEN` and the official runner masks as well.
-fn add_job_secrets(
-    masks: &SecretMasker,
-    manifest: &JobManifest,
-    secrets: &HashMap<String, String>,
-) {
-    for value in secrets
-        .values()
-        .map(String::as_str)
-        .chain(manifest.access_token().ok())
-        .chain(manifest.github_token())
-        .chain(
-            manifest
-                .variables
-                .values()
-                .filter(|v| v.is_secret)
-                .map(|v| v.value.as_str()),
-        )
-    {
-        masks.add(value);
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

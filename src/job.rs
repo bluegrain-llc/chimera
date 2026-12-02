@@ -16,6 +16,7 @@ pub mod matchers;
 pub mod output;
 mod outputs;
 mod path;
+mod regex;
 pub mod schema;
 pub mod shell;
 pub mod summary;

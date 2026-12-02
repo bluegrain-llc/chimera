@@ -360,7 +360,10 @@ async fn unreadable_job_is_completed_as_failed() {
 
     let manifest_json = include_str!("../../tests/fixtures/job_manifest.json");
     let mut message: serde_json::Value = serde_json::from_str(manifest_json).unwrap();
-    message["steps"][0]["order"] = serde_json::json!("first");
+    message["steps"][0]["order"] = serde_json::json!("c2V0dXAtc2VjcmV0LTE3Mzk= sensitive-7392");
+    message["variables"]["PRIVATE"] =
+        serde_json::json!({"value":"setup-secret-1739","isSecret":true});
+    message["mask"] = serde_json::json!([{"type":"regex","value":"sensitive-[0-9]+"}]);
     message["jobId"] = serde_json::json!("job-001");
     message["resources"]["endpoints"][0]["url"] = serde_json::json!(uri);
     message["variables"]["system.github.results_endpoint"] =
@@ -405,7 +408,17 @@ async fn unreadable_job_is_completed_as_failed() {
     let err = job_client.acquire_job("req-1").await.unwrap_err();
     let unreadable = err.downcast_ref::<UnreadableJob>().unwrap();
 
-    report_unreadable_job(&mut job_client, unreadable, &err).await;
+    report_unreadable_job(&mut job_client, unreadable, &err, &SecretMasker::default()).await;
+    let requests = mock_server.received_requests().await.unwrap();
+    let uploaded = requests
+        .iter()
+        .filter(|request| request.method == "PUT" && request.url.path() == "/blob")
+        .map(|request| String::from_utf8_lossy(&request.body))
+        .collect::<String>();
+    assert!(uploaded.contains("Error:"));
+    assert!(uploaded.contains("***"));
+    assert!(!uploaded.contains("c2V0dXAtc2VjcmV0LTE3Mzk="));
+    assert!(!uploaded.contains("sensitive-7392"));
 }
 
 fn manifest_with_github(github: serde_json::Value) -> JobManifest {

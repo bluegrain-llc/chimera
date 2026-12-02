@@ -321,3 +321,56 @@ async fn step_without_job_logger_still_uploads_its_own_blob() {
 
     assert!(appended.lock().await.contains("step only"));
 }
+
+#[tokio::test]
+async fn live_step_and_job_channels_share_encoded_regex_and_dynamic_masks() {
+    use base64::Engine;
+    use futures::StreamExt;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let receiver = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        let mut content = String::new();
+        while let Some(Ok(message)) = socket.next().await {
+            if let tokio_tungstenite::tungstenite::Message::Text(text) = message {
+                content.push_str(&text);
+            }
+        }
+        content
+    });
+    let feed =
+        crate::job::live_feed::LiveFeed::connect(&format!("http://{address}/feed"), "test-auth")
+            .await
+            .unwrap();
+    let masks = SecretMasker::new(["feed-secret-value"]);
+    masks.add_regex("risky-[0-9]+").unwrap();
+    let (tx, mut step_rx) = mpsc::channel(4);
+    let (job_tx, mut job_rx) = mpsc::channel(4);
+    let mut sender = LogSender::new_for_test(tx, masks.clone());
+    sender.feed = Some((feed.sender().clone(), "step-1".into()));
+    sender.job_tx = Some(job_tx);
+
+    let encoded = base64::engine::general_purpose::STANDARD.encode("feed-secret-value");
+    sender.send(format!("value={encoded} risky-4759")).await;
+    masks.add("late-value-7139");
+    sender
+        .send(format!(
+            "late={}",
+            base64::engine::general_purpose::STANDARD.encode("late-value-7139")
+        ))
+        .await;
+    drop(sender);
+    feed.close().await;
+
+    for expected in ["value=*** ***", "late=***"] {
+        assert_eq!(step_rx.recv().await.unwrap().content, expected);
+        assert_eq!(job_rx.recv().await.unwrap().content, expected);
+    }
+    let live = tokio::time::timeout(std::time::Duration::from_secs(2), receiver)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(live.contains("value=*** ***") && live.contains("late=***"));
+    assert!(!live.contains(&encoded) && !live.contains("risky-4759"));
+}

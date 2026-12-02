@@ -31,7 +31,7 @@ def check_fixtures(command):
     version = invoke(command, [{"op": "version"}])[0]["result"]
     if version["runtime"] != ".NET 8.0.33" or "Version=2.338.2.0" not in version["worker"]:
         raise RuntimeError(f"Expected runner v2.338.2 and its .NET 8.0.33 runtime: {version}")
-    if version.get("probeVersion") != 2:
+    if version.get("probeVersion") != 3:
         raise RuntimeError("Native probe capabilities were not verified")
     counts = {}
     for kind in ["regex", "config", "timeout", "file"]:
@@ -81,7 +81,7 @@ def check_fixtures(command):
                 text = case["repeat"]["text"] * case["repeat"]["count"]
             payload = base64.b64encode(text.encode()).decode()
         requests.append({"op":"summaryFile", "bytes":payload,
-                         **{key:case[key] for key in ("mode", "masks", "results", "embedded") if key in case}})
+                         **{key:case[key] for key in ("mode", "masks", "regexes", "results", "embedded") if key in case}})
     responses = invoke(command, requests)
     for case, response in zip(summary_cases, responses):
         if response != {"ok":True, "result":case["expected"]}:
@@ -107,17 +107,30 @@ def check_fixtures(command):
         if response != {"ok":True, "result":case["expected"]}:
             raise RuntimeError(f"Native file command processing changed: {case['name']}; observed: {response}")
     counts["file_commands"] = len(command_cases)
+    mask_cases = json.loads((ROOT / "tests/fixtures/secret_masker_native.json").read_text())["cases"]
+    responses = invoke(command, [{"op":"secretMask", **case["input"]} for case in mask_cases])
+    for case, response in zip(mask_cases, responses):
+        if response != case["expected"]:
+            raise RuntimeError(f"Native secret masking changed: {case['name']}; observed: {response}")
+    counts["secret_masker"] = len(mask_cases)
+    source = re.sub(r"\s+", "", (ROOT / "src/job/regex/unicode_categories.rs").read_text())
+    categories = {name: [[int(start), int(end)] for start, end in re.findall(r"\((\d+),(\d+)\)", ranges)]
+                  for name, ranges in re.findall(r'\("([^"]+)",&\[(.*?)\],?\)', source)}
+    actual_categories = invoke(command, [{"op":"regexCategories", "names":list(categories)}])[0]
+    if len(categories) != 30 or actual_categories != {"ok":True, "result":categories}:
+        raise RuntimeError("Native regex Unicode categories changed")
+    counts["regex_categories"] = len(categories)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")
-    source = (ROOT / "src/job/matchers/case_folding.rs").read_text()
+    source = (ROOT / "src/job/regex/case_folding.rs").read_text()
     actual = [[int(number) for number in group.split(",")] for group in re.findall(r"^\s*&\[([0-9, ]+)\],$", source, re.M)]
     if actual != folded["result"]:
         raise RuntimeError("Native case equivalence table changed")
     properties = invoke(command, [{"op": "blocks"}])[0]
     if not properties["ok"]:
         raise RuntimeError(f"Unable to export Unicode properties: {properties}")
-    source = re.sub(r"\s+", "", (ROOT / "src/job/matchers/unicode_blocks.rs").read_text())
+    source = re.sub(r"\s+", "", (ROOT / "src/job/regex/unicode_blocks.rs").read_text())
     recorded = {name: [(int(start), int(end)) for start, end in re.findall(r"\((\d+),(\d+)\)", ranges)]
                 for name, ranges in re.findall(r'\("([^"]+)",&\[(.*?)\],?\)', source)}
     for row in properties["result"]:

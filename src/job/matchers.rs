@@ -1,8 +1,5 @@
 mod config;
-mod engine;
-mod regex;
 pub(crate) mod timeout;
-mod unicode_blocks;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
@@ -13,7 +10,7 @@ use anyhow::{Result, bail};
 use serde::Deserialize;
 
 use super::issues::{Issue, IssueContext, IssueLevel};
-use regex::PatternRegex;
+use super::regex::PatternRegex;
 
 type SharedSet = Arc<Mutex<MatcherSet>>;
 

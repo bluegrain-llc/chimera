@@ -11,6 +11,8 @@ while ((line=Console.ReadLine())!=null) {
         var input=JObject.Parse(line);
         object? result=null;
         switch ((string?)input["op"]) {
+            case "secretMask": result=SecretMaskerProbe.Run(input);break;
+            case "regexCategories": result=SecretMaskerProbe.Categories(input);break;
             case "fileCommands": result=FileCommandProbe.Run(input);break;
             case "outputName": {
                 new GitHub.Runner.Worker.ExecutionContext().SetOutput((string?)input["name"]!,"value",out var reference);
@@ -18,7 +20,7 @@ while ((line=Console.ReadLine())!=null) {
             }
             case "envFile": result=EnvFileProbe.Run(input);break;
             case "summaryFile": result=SummaryProbe.Run(input);break;
-            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor","summaryFile","envFile","outputName","fileCommands"} };break;
+            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=3, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor","summaryFile","envFile","outputName","fileCommands","secretMask","regexCategories"} };break;
             case "outputColor": {
                 var type=typeof(GitHub.Runner.Worker.Handlers.OutputManager);
                 var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;

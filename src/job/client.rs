@@ -25,11 +25,13 @@ pub struct UnreadableJob {
 }
 
 fn reporting_skeleton(normalized: &serde_json::Value) -> Option<JobManifest> {
-    const REPORTING_FIELDS: [&str; 3] = ["plan", "resources", "variables"];
+    const REPORTING_FIELDS: [&str; 5] = ["plan", "resources", "variables", "mask", "contextData"];
     let fields: serde_json::Map<String, serde_json::Value> = normalized
         .as_object()?
         .iter()
-        .filter(|(key, _)| REPORTING_FIELDS.contains(&key.as_str()))
+        .filter(|(key, value)| {
+            REPORTING_FIELDS.contains(&key.as_str()) && (key.as_str() != "mask" || value.is_array())
+        })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect();
     serde_json::from_value(serde_json::Value::Object(fields)).ok()
