@@ -1000,7 +1000,9 @@ fn evaluate_step_evaluates_env_then_inputs_against_it() {
         &[("TARGET", "${{ env.BASE }}/out")],
     );
 
-    let evaluated = evaluate_step(&step, &empty_job_state(), &ws, &base_env).unwrap();
+    let mut state = empty_job_state();
+    state.env = base_env.clone();
+    let evaluated = evaluate_step(&step, &state, &ws, &base_env).unwrap();
 
     assert_eq!(evaluated.environment.unwrap()["TARGET"], "dist/out");
     assert_eq!(evaluated.inputs["path"], "dist/out/cache");
@@ -1022,7 +1024,8 @@ fn evaluate_step_does_not_evaluate_what_an_expression_returned() {
         &[("title", "${{ env.TITLE }}")],
         &[("COPY", "${{ env.TITLE }}")],
     );
-    let state = job_state_with_secret();
+    let mut state = job_state_with_secret();
+    state.env = base_env.clone();
 
     let evaluated = evaluate_step(&step, &state, &ws, &base_env).unwrap();
     let env = build_step_env(&evaluated, &state, &ws, &base_env);

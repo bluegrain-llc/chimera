@@ -2,7 +2,7 @@ use super::*;
 
 use super::super::execute::StepOutcome;
 
-fn empty_ctx() -> ExprContext<'static> {
+pub(super) fn empty_ctx() -> ExprContext<'static> {
     static EMPTY_MAP: std::sync::LazyLock<HashMap<String, String>> =
         std::sync::LazyLock::new(HashMap::new);
     static EMPTY_STEPS: std::sync::LazyLock<HashMap<String, HashMap<String, String>>> =
@@ -22,10 +22,12 @@ fn empty_ctx() -> ExprContext<'static> {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     }
 }
 
-fn ctx_with_env(env: &HashMap<String, String>) -> ExprContext<'_> {
+pub(super) fn ctx_with_env(env: &HashMap<String, String>) -> ExprContext<'_> {
     static EMPTY_MAP: std::sync::LazyLock<HashMap<String, String>> =
         std::sync::LazyLock::new(HashMap::new);
     static EMPTY_STEPS: std::sync::LazyLock<HashMap<String, HashMap<String, String>>> =
@@ -45,6 +47,8 @@ fn ctx_with_env(env: &HashMap<String, String>) -> ExprContext<'_> {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     }
 }
 
@@ -538,6 +542,8 @@ fn secrets_lookup() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -577,6 +583,8 @@ fn steps_output_lookup() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -619,6 +627,8 @@ fn steps_outcome_success() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -658,6 +668,8 @@ fn steps_outcome_with_continue_on_error() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -707,6 +719,8 @@ fn needs_output_lookup() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -741,6 +755,8 @@ fn needs_condition_check() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert!(evaluate_condition(Some("needs.build.result == 'success'"), &ctx,).unwrap());
@@ -824,7 +840,11 @@ fn hash_files_no_args_errors() {
     let result = parse_and_eval("hashFiles()", &ctx);
 
     assert!(result.is_err());
-    assert!(result.unwrap_err().contains("requires at least 1 argument"));
+    assert!(
+        result
+            .unwrap_err()
+            .contains("invalid argument count for hashFiles()")
+    );
 }
 
 #[test]
@@ -1152,7 +1172,7 @@ fn find_closing_braces_skips_braces_inside_strings() {
 
 // ── Wildcard ────────────────────────────────────────────────────────
 
-fn ctx_with_json(data: &serde_json::Value) -> ExprContext<'_> {
+pub(super) fn ctx_with_json(data: &serde_json::Value) -> ExprContext<'_> {
     static EMPTY_MAP: std::sync::LazyLock<HashMap<String, String>> =
         std::sync::LazyLock::new(HashMap::new);
     static EMPTY_STEPS: std::sync::LazyLock<HashMap<String, HashMap<String, String>>> =
@@ -1170,6 +1190,8 @@ fn ctx_with_json(data: &serde_json::Value) -> ExprContext<'_> {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     }
 }
 
@@ -1309,6 +1331,8 @@ fn bracket_notation_steps() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert_eq!(
@@ -1477,9 +1501,9 @@ fn hex_number_literal() {
 }
 
 #[test]
-fn hex_number_uppercase() {
+fn uppercase_hex_prefix_is_not_a_reference_runner_number() {
     let ctx = empty_ctx();
-    assert!(parse_and_eval("0XA0 == 160", &ctx).unwrap().is_truthy());
+    assert!(parse_and_eval("0XA0 == 160", &ctx).is_err());
 }
 
 #[test]
@@ -1556,7 +1580,7 @@ fn array_is_truthy() {
 #[test]
 fn empty_array_is_truthy() {
     // Even an empty array is truthy in GitHub Actions
-    let val = Value::Array(vec![]);
+    let val = Value::array(vec![]);
     assert!(val.is_truthy());
 }
 
@@ -1646,6 +1670,8 @@ fn workflow_pattern_condition_with_wildcard() {
         job_cancelled: false,
         action_status: None,
         workspace_path: None,
+        expression_env: None,
+        action_inputs: false,
     };
 
     assert!(
@@ -1883,7 +1909,10 @@ fn wildcard_after_fromjson_keeps_only_items_with_the_key() {
 
     let result = parse_and_eval("fromJSON(steps.org.outputs.config).apps.*.name", &ctx).unwrap();
 
-    assert_eq!(result.to_display(), r#"["web","api"]"#);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result.json_text()).unwrap(),
+        serde_json::json!(["web", "api"])
+    );
 }
 
 #[test]
@@ -1892,7 +1921,10 @@ fn wildcard_after_wildcard_flattens() {
 
     let result = parse_and_eval("fromJSON('[[1, 2], [3]]').*.*", &ctx).unwrap();
 
-    assert_eq!(result.to_display(), "[1.0,2.0,3.0]");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&result.json_text()).unwrap(),
+        serde_json::json!([1, 2, 3])
+    );
 }
 
 #[test]

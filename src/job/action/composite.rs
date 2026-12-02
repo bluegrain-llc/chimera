@@ -81,7 +81,8 @@ impl EmbeddedPost {
         job_failed: bool,
         job_cancelled: bool,
     ) -> Result<bool> {
-        let ctx = ExprContext::new(&self.env, job_state, job_failed, job_cancelled);
+        let ctx = ExprContext::new(&self.env, job_state, job_failed, job_cancelled)
+            .with_env_values(self.step.environment.as_ref());
         evaluate_condition(Some(&self.condition), &ctx)
     }
 }
@@ -145,7 +146,12 @@ async fn run_composite_action_inner(
     let conclusion = run_sub_steps(ctx, &scope, &sub_steps, job_state, depth).await;
 
     let output_env = scope.expression_env(&scope.env(job_state, ctx.workspace));
-    let outputs = evaluate_action_outputs(metadata, &output_env, job_state);
+    let outputs = evaluate_action_outputs(
+        metadata,
+        &output_env,
+        job_state,
+        scope.step.environment.as_ref(),
+    );
     job_state.step_outputs = caller_step_outputs;
     job_state.step_outcomes = caller_step_outcomes;
     job_state.outputs = outputs.context("evaluating the action's outputs")?;
@@ -171,21 +177,32 @@ async fn run_sub_steps(
         let expression_env = scope.expression_env(&env);
         let job_cancelled = ctx.job.is_cancelled();
 
-        let should_run =
-            sub_step.condition_holds(&expression_env, job_state, job_cancelled, status);
-        if matches!(should_run, Ok(false)) {
-            debug!(step = %sub_step.key, condition = %sub_step.condition, "skipping composite sub-step");
-            if let Some(id) = &sub_step.id {
-                job_state
-                    .step_outcomes
-                    .insert(id.clone(), skipped_outcome());
+        let plan = sub_step
+            .own_env(&expression_env, job_state, scope.step.environment.as_ref())
+            .and_then(|values| {
+                let mut declared = scope.step.environment.clone().unwrap_or_default();
+                declared.extend(values);
+                let holds = sub_step.condition_holds(
+                    &expression_env,
+                    job_state,
+                    job_cancelled,
+                    status,
+                    Some(&declared),
+                )?;
+                Ok((declared, holds))
+            });
+        let result = match plan {
+            Ok((_, false)) => {
+                debug!(step = %sub_step.key, condition = %sub_step.condition, "skipping composite sub-step");
+                if let Some(id) = &sub_step.id {
+                    job_state
+                        .step_outcomes
+                        .insert(id.clone(), skipped_outcome());
+                }
+                continue;
             }
-            continue;
-        }
-
-        let result = match should_run {
-            Err(e) => Err(e),
-            Ok(_) => {
+            Err(error) => Err(error),
+            Ok((declared, true)) => {
                 let cancel_token = sub_step_token(ctx.job, job_cancelled, || {
                     sub_step
                         .condition_holds(
@@ -193,10 +210,21 @@ async fn run_sub_steps(
                             job_state,
                             true,
                             StepConclusion::Cancelled,
+                            Some(&declared),
                         )
                         .unwrap_or(false)
                 });
-                run_sub_step(ctx, scope, sub_step, job_state, &env, &cancel_token, depth).await
+                run_sub_step(
+                    ctx,
+                    scope,
+                    sub_step,
+                    job_state,
+                    &env,
+                    &declared,
+                    &cancel_token,
+                    depth,
+                )
+                .await
             }
         };
         let conclusion = conclusion_of(result, ctx.log_sender).await;
@@ -232,23 +260,24 @@ fn sub_step_token(
     job.cancel.step_token(survives_cancel())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_sub_step(
     ctx: &CompositeContext<'_>,
     scope: &ActionScope<'_>,
     sub_step: &SubStep,
     job_state: &mut JobState,
     env: &HashMap<String, String>,
+    own_env: &HashMap<String, String>,
     cancel_token: &CancellationToken,
     depth: u32,
 ) -> Result<StepResult> {
     debug!(step = %sub_step.key, "running composite sub-step");
     let expression_env = scope.expression_env(env);
-    let own_env = sub_step.own_env(&expression_env, job_state)?;
     let timeout = scope.step.timeout();
     match &sub_step.kind {
         SubStepKind::Uses(uses) => {
-            let inputs = sub_step.inputs(&expression_env, job_state)?;
-            let nested_step = nested_action_step(sub_step, uses, inputs, own_env, timeout);
+            let inputs = sub_step.inputs(&expression_env, job_state, Some(own_env))?;
+            let nested_step = nested_action_step(sub_step, uses, inputs, own_env.clone(), timeout);
             run_nested_action(
                 ctx,
                 scope,
@@ -262,7 +291,7 @@ async fn run_sub_step(
         }
         SubStepKind::Run(script) => {
             let mut step_env = env.clone();
-            step_env.extend(own_env);
+            step_env.extend(own_env.clone());
             run_nested_script(
                 ctx,
                 scope,
@@ -270,6 +299,7 @@ async fn run_sub_step(
                 script,
                 job_state,
                 &step_env,
+                own_env,
                 timeout,
                 cancel_token,
             )
@@ -326,11 +356,20 @@ impl<'a> ActionScope<'a> {
             action_path,
         };
         let env = scope.env(job_state, ctx.workspace);
-        scope.inputs = build_action_inputs(
-            metadata,
-            step,
-            &ExprContext::new(&env, job_state, false, false),
-        )?;
+        let caller = ExprContext::new(&env, job_state, false, false)
+            .with_env_values(step.environment.as_ref());
+        let values = build_action_inputs(metadata, step, &caller)?;
+        scope.inputs = step
+            .inputs
+            .keys()
+            .chain(metadata.inputs.keys())
+            .filter_map(|name| {
+                let key = format!("INPUT_{}", name.to_uppercase().replace(' ', "_"));
+                values
+                    .get(&key)
+                    .map(|value| (format!("INPUT_{name}"), value.clone()))
+            })
+            .collect();
         Ok(scope)
     }
 
@@ -347,8 +386,19 @@ impl<'a> ActionScope<'a> {
     /// `inputs.<name>`.
     fn expression_env(&self, env: &HashMap<String, String>) -> HashMap<String, String> {
         let mut expression_env = env.clone();
+        expression_env.retain(|name, _| !name.starts_with("INPUT_"));
         expression_env.extend(self.inputs.clone());
         expression_env
+    }
+
+    fn expression_context<'b>(
+        &self,
+        env: &'b HashMap<String, String>,
+        job_state: &'b JobState,
+    ) -> ExprContext<'b> {
+        ExprContext::new(env, job_state, false, false)
+            .with_env_values(self.step.environment.as_ref())
+            .with_action_inputs()
     }
 
     fn key(&self) -> &str {
@@ -423,9 +473,13 @@ impl SubStep {
         job_state: &JobState,
         job_cancelled: bool,
         action_status: StepConclusion,
+        declared_env: Option<&HashMap<String, String>>,
     ) -> Result<bool> {
-        let ctx = ExprContext::new(env, job_state, false, job_cancelled)
+        let mut ctx = ExprContext::new(env, job_state, false, job_cancelled)
+            .with_env_values(declared_env)
+            .with_action_inputs()
             .with_action_status(action_status);
+        ctx.job_cancelled = job_cancelled;
         evaluate_condition(Some(&self.condition), &ctx)
     }
 
@@ -439,8 +493,9 @@ impl SubStep {
         &self,
         env: &HashMap<String, String>,
         job_state: &JobState,
+        declared_env: Option<&HashMap<String, String>>,
     ) -> Result<HashMap<String, String>> {
-        self.resolve_mapping("env", env, job_state)
+        self.resolve_mapping("env", env, job_state, declared_env)
     }
 
     /// The step's `with:`, resolved here because only this action's scope knows
@@ -449,8 +504,9 @@ impl SubStep {
         &self,
         env: &HashMap<String, String>,
         job_state: &JobState,
+        declared_env: Option<&HashMap<String, String>>,
     ) -> Result<HashMap<String, String>> {
-        self.resolve_mapping("with", env, job_state)
+        self.resolve_mapping("with", env, job_state, declared_env)
     }
 
     fn resolve_mapping(
@@ -458,11 +514,14 @@ impl SubStep {
         field: &str,
         env: &HashMap<String, String>,
         job_state: &JobState,
+        declared_env: Option<&HashMap<String, String>>,
     ) -> Result<HashMap<String, String>> {
         let Some(serde_yaml::Value::Mapping(mapping)) = self.map.get(ykey(field)) else {
             return Ok(HashMap::new());
         };
-        let ctx = ExprContext::new(env, job_state, false, false);
+        let ctx = ExprContext::new(env, job_state, false, false)
+            .with_env_values(declared_env)
+            .with_action_inputs();
         mapping
             .iter()
             .filter_map(|(key, value)| Some((key.as_str()?, scalar_to_string(value)?)))
@@ -547,8 +606,11 @@ fn evaluate_action_outputs(
     metadata: &ActionMetadata,
     env: &HashMap<String, String>,
     job_state: &JobState,
+    declared_env: Option<&HashMap<String, String>>,
 ) -> Result<HashMap<String, String>> {
-    let ctx = ExprContext::new(env, job_state, false, false);
+    let ctx = ExprContext::new(env, job_state, false, false)
+        .with_env_values(declared_env)
+        .with_action_inputs();
     metadata
         .outputs
         .iter()
@@ -565,11 +627,14 @@ async fn run_nested_script(
     script: &str,
     job_state: &mut JobState,
     env: &HashMap<String, String>,
+    declared_env: &HashMap<String, String>,
     timeout: Duration,
     cancel_token: &CancellationToken,
 ) -> Result<StepResult> {
     let expression_env = scope.expression_env(env);
-    let script_ctx = ExprContext::new(&expression_env, job_state, false, false);
+    let script_ctx = scope
+        .expression_context(&expression_env, job_state)
+        .with_env_values(Some(declared_env));
     let resolved_script = resolve_template(script, &script_ctx)?;
     // working-directory may carry expressions like ${{ inputs.dir || '.' }}
     let raw_workdir = sub_step
@@ -998,7 +1063,9 @@ async fn run_nested_pre(
     let job_cancelled = ctx.job.is_cancelled();
     let holds = |job_state: &JobState, job_cancelled: bool| {
         let condition_ctx =
-            ExprContext::new(&expression_env, job_state, ctx.job.failed, job_cancelled);
+            ExprContext::new(&expression_env, job_state, ctx.job.failed, job_cancelled)
+                .with_env_values(scope.step.environment.as_ref())
+                .with_action_inputs();
         evaluate_condition(Some(&condition), &condition_ctx)
     };
     if !holds(job_state, job_cancelled)? {
@@ -1009,8 +1076,13 @@ async fn run_nested_pre(
     let cancel_token = sub_step_token(ctx.job, job_cancelled, || {
         holds(job_state, true).unwrap_or(false)
     });
-    let inputs = sub_step.inputs(&expression_env, job_state)?;
-    let own_env = sub_step.own_env(&expression_env, job_state)?;
+    let inputs = sub_step.inputs(&expression_env, job_state, scope.step.environment.as_ref())?;
+    let mut own_env = scope.step.environment.clone().unwrap_or_default();
+    own_env.extend(sub_step.own_env(
+        &expression_env,
+        job_state,
+        scope.step.environment.as_ref(),
+    )?);
     let nested_step = nested_action_step(sub_step, uses, inputs, own_env, scope.step.timeout());
     run_action(
         ctx,

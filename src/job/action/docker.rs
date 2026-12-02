@@ -92,11 +92,12 @@ pub async fn run_docker_metadata_action(
     let mut env = build_step_env(step, job_state, workspace, base_env);
     // Read before the action's own `runs.env` is merged, so an action cannot opt itself in.
     let command_policy = CommandPolicy::from_env(&env);
-    let expr_ctx = ExprContext::new(&env, job_state, false, false);
+    let expr_ctx =
+        ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
     env.extend(build_action_inputs(metadata, step, &expr_ctx)?);
-    merge_action_env(&mut env, metadata, job_state)?;
+    merge_action_env(&mut env, metadata, job_state, step.environment.as_ref())?;
 
-    let resolved_args = resolve_args(&args, &env, job_state)?;
+    let resolved_args = resolve_args(&args, &env, job_state, step.environment.as_ref())?;
 
     debug!(
         image,
@@ -170,10 +171,11 @@ fn merge_action_env(
     env: &mut HashMap<String, String>,
     metadata: &ActionMetadata,
     job_state: &JobState,
+    step_env: Option<&HashMap<String, String>>,
 ) -> Result<()> {
     if let Some(action_env) = &metadata.runs.env {
         for (k, v) in action_env {
-            let ctx = ExprContext::new(env, job_state, false, false);
+            let ctx = ExprContext::new(env, job_state, false, false).with_env_values(step_env);
             let resolved = crate::job::expression::resolve_expression(v, &ctx)
                 .with_context(|| format!("evaluating the action's env '{k}'"))?;
             env.insert(k.clone(), resolved);
@@ -186,8 +188,9 @@ fn resolve_args(
     args: &[String],
     env: &HashMap<String, String>,
     job_state: &JobState,
+    step_env: Option<&HashMap<String, String>>,
 ) -> Result<Vec<String>> {
-    let ctx = ExprContext::new(env, job_state, false, false);
+    let ctx = ExprContext::new(env, job_state, false, false).with_env_values(step_env);
     args.iter()
         .map(|a| {
             crate::job::expression::resolve_expression(a, &ctx)

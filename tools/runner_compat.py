@@ -33,6 +33,9 @@ REQUIRED_OBSERVATIONS = {
 REQUIRED_BY_VERSION = {
     1: REQUIRED_OBSERVATIONS,
     2: REQUIRED_OBSERVATIONS | {"output-finalization-reached", "output-results"},
+    3: REQUIRED_OBSERVATIONS | {"output-finalization-reached", "output-results",
+        "expression-values", "expression-contexts", "expression-action",
+        "expression-format-cleanup", "expression-format-result", "expression-reusable-context"},
 }
 
 
@@ -203,6 +206,9 @@ def compare(official, chimera, output):
     if expected["observations"]["suite"].get("version", 1) >= 2:
         if expected["jobs"].get("output-finalization-failure", {}).get("conclusion") != "failure":
             raise CompatibilityError("Official output finalization failure fixture did not fail")
+    if expected["observations"]["suite"].get("version", 1) >= 3:
+        if expected["jobs"].get("expression-format-failure", {}).get("conclusion") != "failure":
+            raise CompatibilityError("Official invalid format fixture did not fail")
     keys = ["conclusion", "jobs", "observations"]
     left = {key: expected[key] for key in keys}
     right = {key: actual[key] for key in keys}

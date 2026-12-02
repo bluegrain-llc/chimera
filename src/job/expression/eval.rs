@@ -1,58 +1,78 @@
-use serde_json::Value as JsonValue;
 use sha2::{Digest, Sha256};
 use tracing::debug;
 
 use super::ExprContext;
 use super::parser::{BinOp, Expr, PropertySegment};
-use super::value::Value;
+use super::value::{Value, ordinal_ignore_case, ordinal_key};
 
+struct Evaluation<'a, 'b> {
+    context: &'a ExprContext<'b>,
+    roots: Value,
+}
+impl<'a, 'b> std::ops::Deref for Evaluation<'a, 'b> {
+    type Target = ExprContext<'b>;
+    fn deref(&self) -> &Self::Target {
+        self.context
+    }
+}
 pub(crate) fn eval(expr: &Expr, ctx: &ExprContext) -> Result<Value, String> {
+    let evaluation = Evaluation {
+        context: ctx,
+        roots: super::context::snapshot(ctx),
+    };
+    eval_inner(expr, &evaluation)
+}
+fn eval_inner(expr: &Expr, ctx: &Evaluation<'_, '_>) -> Result<Value, String> {
     match expr {
         Expr::Literal(v) => Ok(v.clone()),
         Expr::Property(segments) => resolve_property(segments, ctx),
         Expr::Call(name, args) => eval_function(name, args, ctx),
         Expr::Member(base, segments) => {
-            let value = eval(base, ctx)?;
+            let value = eval_inner(base, ctx)?;
             walk(&value, segments, ctx)
         }
         Expr::Binary(op, left, right) => eval_binary(op, left, right, ctx),
         Expr::Not(inner) => {
-            let val = eval(inner, ctx)?;
+            let val = eval_inner(inner, ctx)?;
             Ok(Value::Bool(!val.is_truthy()))
         }
     }
 }
 
-fn eval_binary(op: &BinOp, left: &Expr, right: &Expr, ctx: &ExprContext) -> Result<Value, String> {
+fn eval_binary(
+    op: &BinOp,
+    left: &Expr,
+    right: &Expr,
+    ctx: &Evaluation<'_, '_>,
+) -> Result<Value, String> {
     match op {
         BinOp::And => {
-            let l = eval(left, ctx)?;
+            let l = eval_inner(left, ctx)?;
             if !l.is_truthy() {
                 return Ok(l);
             }
-            return eval(right, ctx);
+            return eval_inner(right, ctx);
         }
         BinOp::Or => {
-            let l = eval(left, ctx)?;
+            let l = eval_inner(left, ctx)?;
             if l.is_truthy() {
                 return Ok(l);
             }
-            return eval(right, ctx);
+            return eval_inner(right, ctx);
         }
         _ => {}
     }
 
-    let l = eval(left, ctx)?;
-    let r = eval(right, ctx)?;
+    let l = eval_inner(left, ctx)?;
+    let r = eval_inner(right, ctx)?;
 
     let result = match op {
         BinOp::Eq => l == r,
         BinOp::Neq => l != r,
+        BinOp::Le if l == r => true,
+        BinOp::Ge if l == r => true,
         BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge => {
-            let cmp = match (&l, &r) {
-                (Value::Number(a), Value::Number(b)) => a.partial_cmp(b),
-                _ => l.to_display().partial_cmp(&r.to_display()),
-            };
+            let cmp = l.compare(&r);
             matches!(
                 (op, cmp),
                 (BinOp::Lt, Some(std::cmp::Ordering::Less))
@@ -75,200 +95,71 @@ fn eval_binary(op: &BinOp, left: &Expr, right: &Expr, ctx: &ExprContext) -> Resu
 
 // ── Property resolution ─────────────────────────────────────────────
 
-fn segment_to_key(seg: &PropertySegment, ctx: &ExprContext) -> Result<String, String> {
+fn segment_to_key(seg: &PropertySegment, ctx: &Evaluation<'_, '_>) -> Result<String, String> {
     match seg {
         PropertySegment::Dot(name) => Ok(name.clone()),
         PropertySegment::Bracket(expr) => {
-            let val = eval(expr, ctx)?;
+            let val = eval_inner(expr, ctx)?;
             Ok(val.to_display())
         }
         PropertySegment::Wildcard => Err("wildcard cannot be used as a key".into()),
     }
 }
 
-fn resolve_property(segments: &[PropertySegment], ctx: &ExprContext) -> Result<Value, String> {
-    if segments.is_empty() {
-        return Ok(Value::Null);
-    }
-
-    let root = match &segments[0] {
-        PropertySegment::Dot(name) => name.as_str(),
-        _ => return Ok(Value::Null),
-    };
-    let rest = &segments[1..];
-
-    match root {
-        "github" => {
-            // Try env lookup for the first key
-            if let Some(seg) = rest.first()
-                && let Ok(key) = segment_to_key(seg, ctx)
-            {
-                let env_key = format!("GITHUB_{}", key.to_uppercase().replace(['.', '-'], "_"));
-                if let Some(val) = ctx.env.get(&env_key) {
-                    if rest.len() == 1 {
-                        return Ok(Value::String(val.clone()));
-                    }
-                    return Ok(Value::Null);
-                }
-            }
-            walk(ctx.context_data, segments, ctx)
-        }
-        "runner" => {
-            if let Some(seg) = rest.first()
-                && let Ok(key) = segment_to_key(seg, ctx)
-            {
-                let env_key = format!("RUNNER_{}", key.to_uppercase().replace(['.', '-'], "_"));
-                if let Some(val) = ctx.env.get(&env_key) {
-                    return Ok(Value::String(val.clone()));
-                }
-            }
-            Ok(Value::Null)
-        }
-        "env" => {
-            let key = rest
-                .first()
-                .map(|s| segment_to_key(s, ctx))
-                .transpose()?
-                .unwrap_or_default();
-            Ok(ctx
-                .env
-                .get(&key)
-                .map(|v| Value::String(v.clone()))
-                .unwrap_or(Value::Null))
-        }
-        "inputs" => {
-            let Some(seg) = rest.first() else {
-                return Ok(Value::Null);
-            };
-            let key = segment_to_key(seg, ctx)?;
-
-            // An action's inputs are handed to it as INPUT_* env vars. A reusable
-            // workflow's own inputs never are — they reach the runner in the job
-            // message's context data, like `needs` and `matrix`.
-            let env_key = format!("INPUT_{}", key.to_uppercase().replace(' ', "_"));
-            if let Some(value) = ctx.env.get(&env_key) {
-                return Ok(Value::String(value.clone()));
-            }
-
-            let from_context = walk(ctx.context_data, segments, ctx)?;
-            if from_context == Value::Null {
-                debug!(input = %key, "no value for input in env or context data");
-            }
-            Ok(from_context)
-        }
-        "secrets" => {
-            let key = rest
-                .first()
-                .map(|s| segment_to_key(s, ctx))
-                .transpose()?
-                .unwrap_or_default();
-            Ok(ctx
-                .secrets
-                .get(&key)
-                .map(|v| Value::String(v.clone()))
-                .unwrap_or(Value::Null))
-        }
-        "steps" => resolve_steps(rest, ctx),
-        "vars" => {
-            if let Some(seg) = rest.first() {
-                let key = segment_to_key(seg, ctx)?;
-                if let Some(vars) = ctx.context_data.get("vars")
-                    && let Some(val) = vars.get(&key)
-                {
-                    return Ok(json_to_value(val));
-                }
-            }
-            Ok(Value::Null)
-        }
-        "needs" | "matrix" | "strategy" | "job" => walk(ctx.context_data, segments, ctx),
-        _ => {
-            debug!(context = root, "unknown expression context");
-            Ok(Value::Null)
+fn resolve_property(
+    segments: &[PropertySegment],
+    ctx: &Evaluation<'_, '_>,
+) -> Result<Value, String> {
+    let value = walk(&ctx.roots, segments, ctx)?;
+    if matches!(value, Value::Null)
+        && (ctx.action_inputs || ctx.expression_env.is_none())
+        && segments.len() == 2
+        && matches!(&segments[0], PropertySegment::Dot(name) if name.eq_ignore_ascii_case("inputs"))
+    {
+        let key = segment_to_key(&segments[1], ctx)?;
+        if let Some(value) = ctx
+            .env
+            .get(&format!("INPUT_{}", key.to_uppercase().replace(' ', "_")))
+        {
+            return Ok(Value::String(value.clone()));
         }
     }
+    Ok(value)
 }
 
-fn resolve_steps(rest: &[PropertySegment], ctx: &ExprContext) -> Result<Value, String> {
-    if rest.len() < 2 {
-        return Ok(Value::Null);
-    }
-    let step_id = segment_to_key(&rest[0], ctx)?;
-    let field = segment_to_key(&rest[1], ctx)?;
-
-    match field.as_str() {
-        "outputs" if rest.len() >= 3 => {
-            let output_key = segment_to_key(&rest[2], ctx)?;
-            Ok(ctx
-                .step_outputs
-                .get(&step_id)
-                .and_then(|m| m.get(&output_key))
-                .map(|v| Value::String(v.clone()))
-                .unwrap_or(Value::Null))
-        }
-        "outcome" => Ok(ctx
-            .step_outcomes
-            .get(&step_id)
-            .map(|s| Value::String(s.outcome.clone()))
-            .unwrap_or(Value::Null)),
-        "conclusion" => Ok(ctx
-            .step_outcomes
-            .get(&step_id)
-            .map(|s| Value::String(s.conclusion.clone()))
-            .unwrap_or(Value::Null)),
-        _ => Ok(Value::Null),
-    }
-}
-
-/// A tree that property access can walk: the context data, or a computed value
-/// like the result of `fromJSON()`.
 trait Node: Sized {
-    fn child(&self, key: &str) -> Option<&Self>;
+    fn child(&self, key: &Value) -> Option<&Self>;
     fn children(&self) -> Vec<&Self>;
     fn to_value(&self) -> Value;
 }
 
-impl Node for JsonValue {
-    fn child(&self, key: &str) -> Option<&Self> {
-        match self {
-            JsonValue::Object(map) => map.get(key).or_else(|| {
-                map.iter()
-                    .find(|(k, _)| k.eq_ignore_ascii_case(key))
-                    .map(|(_, v)| v)
-            }),
-            JsonValue::Array(items) => key.parse::<usize>().ok().and_then(|i| items.get(i)),
-            _ => None,
-        }
-    }
-
-    fn children(&self) -> Vec<&Self> {
-        match self {
-            JsonValue::Object(map) => map.values().collect(),
-            JsonValue::Array(items) => items.iter().collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    fn to_value(&self) -> Value {
-        json_to_value(self)
-    }
-}
-
 impl Node for Value {
-    fn child(&self, key: &str) -> Option<&Self> {
+    fn child(&self, key: &Value) -> Option<&Self> {
         match self {
-            Value::Object(pairs) => pairs
+            Value::Object(object) if key.is_primitive() => object
+                .entries
                 .iter()
-                .find(|(k, _)| k == key)
-                .or_else(|| pairs.iter().find(|(k, _)| k.eq_ignore_ascii_case(key)))
+                .find(|(k, _)| {
+                    *k == key.to_display()
+                        || (!object.case_sensitive
+                            && ordinal_ignore_case(k, &key.to_display()).is_eq())
+                })
                 .map(|(_, v)| v),
-            Value::Array(items) => key.parse::<usize>().ok().and_then(|i| items.get(i)),
+            Value::Array(items) => {
+                let number = key.number();
+                if number >= 0.0 && number.floor() <= i32::MAX as f64 {
+                    items.get(number.floor() as usize)
+                } else {
+                    None
+                }
+            }
             _ => None,
         }
     }
 
     fn children(&self) -> Vec<&Self> {
         match self {
-            Value::Object(pairs) => pairs.iter().map(|(_, v)| v).collect(),
+            Value::Object(object) => object.entries.iter().map(|(_, v)| v).collect(),
             Value::Array(items) => items.iter().collect(),
             _ => Vec::new(),
         }
@@ -285,7 +176,7 @@ impl Node for Value {
 fn walk<N: Node>(
     root: &N,
     segments: &[PropertySegment],
-    ctx: &ExprContext,
+    ctx: &Evaluation<'_, '_>,
 ) -> Result<Value, String> {
     enum Cursor<'a, N> {
         Single(Option<&'a N>),
@@ -302,11 +193,19 @@ fn walk<N: Node>(
                 Cursor::Filtered(nodes.into_iter().flat_map(Node::children).collect())
             }
             (segment, Cursor::Single(node)) => {
-                let key = segment_to_key(segment, ctx)?;
+                let key = match segment {
+                    PropertySegment::Dot(name) => Value::String(name.clone()),
+                    PropertySegment::Bracket(expr) => eval_inner(expr, ctx)?,
+                    PropertySegment::Wildcard => unreachable!(),
+                };
                 Cursor::Single(node.and_then(|n| n.child(&key)))
             }
             (segment, Cursor::Filtered(nodes)) => {
-                let key = segment_to_key(segment, ctx)?;
+                let key = match segment {
+                    PropertySegment::Dot(name) => Value::String(name.clone()),
+                    PropertySegment::Bracket(expr) => eval_inner(expr, ctx)?,
+                    PropertySegment::Wildcard => unreachable!(),
+                };
                 Cursor::Filtered(nodes.into_iter().filter_map(|n| n.child(&key)).collect())
             }
         };
@@ -314,30 +213,14 @@ fn walk<N: Node>(
 
     Ok(match cursor {
         Cursor::Single(node) => node.map_or(Value::Null, Node::to_value),
-        Cursor::Filtered(nodes) => Value::Array(nodes.into_iter().map(Node::to_value).collect()),
+        Cursor::Filtered(nodes) => Value::array(nodes.into_iter().map(Node::to_value).collect()),
     })
-}
-
-fn json_to_value(v: &JsonValue) -> Value {
-    match v {
-        JsonValue::String(s) => Value::String(s.clone()),
-        JsonValue::Number(n) => Value::Number(n.as_f64().unwrap_or(0.0)),
-        JsonValue::Bool(b) => Value::Bool(*b),
-        JsonValue::Null => Value::Null,
-        JsonValue::Array(arr) => Value::Array(arr.iter().map(json_to_value).collect()),
-        JsonValue::Object(map) => Value::Object(
-            map.iter()
-                .map(|(k, v)| (k.clone(), json_to_value(v)))
-                .collect(),
-        ),
-    }
 }
 
 // ── Built-in Functions ──────────────────────────────────────────────
 
-fn eval_function(name: &str, args: &[Expr], ctx: &ExprContext) -> Result<Value, String> {
-    // Status functions are not case-insensitive (always lowercase in practice)
-    match name {
+fn eval_function(name: &str, args: &[Expr], ctx: &Evaluation<'_, '_>) -> Result<Value, String> {
+    match name.to_ascii_lowercase().as_str() {
         "success" => return Ok(Value::Bool(ctx.success())),
         "failure" => return Ok(Value::Bool(ctx.failure())),
         "always" => return Ok(Value::Bool(true)),
@@ -346,93 +229,99 @@ fn eval_function(name: &str, args: &[Expr], ctx: &ExprContext) -> Result<Value, 
     }
 
     match name.to_ascii_lowercase().as_str() {
-        "contains" => {
-            check_args(name, args, 2)?;
-            let haystack = eval(&args[0], ctx)?;
-            let needle = eval(&args[1], ctx)?.to_display().to_lowercase();
-            match haystack {
-                Value::Array(items) => Ok(Value::Bool(
-                    items
-                        .iter()
-                        .any(|item| item.to_display().to_lowercase() == needle),
-                )),
-                other => {
-                    let h = other.to_display().to_lowercase();
-                    Ok(Value::Bool(h.contains(&needle)))
+        "case" => {
+            if args.len().is_multiple_of(2) {
+                return Err("case requires an odd number of arguments".into());
+            }
+            for pair in args[..args.len() - 1].chunks(2) {
+                let Value::Bool(predicate) = eval_inner(&pair[0], ctx)? else {
+                    return Err("case predicate must evaluate to a boolean value".into());
+                };
+                if predicate {
+                    return eval_inner(&pair[1], ctx);
                 }
             }
+            eval_inner(&args[args.len() - 1], ctx)
         }
-        "startswith" => {
+        "contains" => {
             check_args(name, args, 2)?;
-            let s = eval(&args[0], ctx)?.to_display().to_lowercase();
-            let prefix = eval(&args[1], ctx)?.to_display().to_lowercase();
-            Ok(Value::Bool(s.starts_with(&prefix)))
+            let haystack = eval_inner(&args[0], ctx)?;
+            match haystack {
+                Value::Array(items) if !items.is_empty() => {
+                    let needle = eval_inner(&args[1], ctx)?;
+                    Ok(Value::Bool(items.iter().any(|item| item == &needle)))
+                }
+                value if value.is_primitive() => {
+                    let needle = eval_inner(&args[1], ctx)?;
+                    if !needle.is_primitive() {
+                        return Ok(Value::Bool(false));
+                    }
+                    let value = ordinal_key(&value.to_display());
+                    let needle = ordinal_key(&needle.to_display());
+                    Ok(Value::Bool(
+                        needle.is_empty() || value.windows(needle.len()).any(|part| part == needle),
+                    ))
+                }
+                _ => Ok(Value::Bool(false)),
+            }
         }
-        "endswith" => {
+        "startswith" | "endswith" => {
             check_args(name, args, 2)?;
-            let s = eval(&args[0], ctx)?.to_display().to_lowercase();
-            let suffix = eval(&args[1], ctx)?.to_display().to_lowercase();
-            Ok(Value::Bool(s.ends_with(&suffix)))
-        }
-        "format" => {
-            if args.is_empty() {
-                return Err("format() requires at least 1 argument".into());
+            let value = eval_inner(&args[0], ctx)?;
+            if !value.is_primitive() {
+                return Ok(Value::Bool(false));
             }
-            let mut result = eval(&args[0], ctx)?.to_display();
-            for (i, arg) in args[1..].iter().enumerate() {
-                let val = eval(arg, ctx)?.to_display();
-                result = result.replace(&format!("{{{i}}}"), &val);
+            let needle = eval_inner(&args[1], ctx)?;
+            if !needle.is_primitive() {
+                return Ok(Value::Bool(false));
             }
-            result = result.replace("{{", "{").replace("}}", "}");
-            Ok(Value::String(result))
+            let value = ordinal_key(&value.to_display());
+            let needle = ordinal_key(&needle.to_display());
+            Ok(Value::Bool(if name.eq_ignore_ascii_case("startswith") {
+                value.starts_with(&needle)
+            } else {
+                value.ends_with(&needle)
+            }))
         }
+        "format" => super::format::format(args, |expr| eval_inner(expr, ctx)),
         "join" => {
             if args.is_empty() || args.len() > 2 {
                 return Err("join() requires 1-2 arguments".into());
             }
-            let val = eval(&args[0], ctx)?;
-            let sep = if args.len() == 2 {
-                eval(&args[1], ctx)?.to_display()
-            } else {
-                ",".into()
-            };
-            match val {
-                Value::Array(items) => {
-                    let strs: Vec<String> = items.iter().map(|v| v.to_display()).collect();
-                    Ok(Value::String(strs.join(&sep)))
-                }
-                other => {
-                    let s = other.to_display();
-                    // Backward compat: try parsing as JSON array
-                    if let Ok(JsonValue::Array(arr)) = serde_json::from_str::<JsonValue>(&s) {
-                        let items: Vec<String> = arr
-                            .iter()
-                            .map(|v| match v {
-                                JsonValue::String(s) => s.clone(),
-                                other => other.to_string(),
-                            })
-                            .collect();
-                        Ok(Value::String(items.join(&sep)))
+            let value = eval_inner(&args[0], ctx)?;
+            match value {
+                Value::Array(items) if !items.is_empty() => {
+                    let separator = if items.len() > 1 && args.len() > 1 {
+                        let value = eval_inner(&args[1], ctx)?;
+                        if value.is_primitive() {
+                            value.to_display()
+                        } else {
+                            ",".into()
+                        }
                     } else {
-                        Ok(Value::String(s))
-                    }
+                        ",".into()
+                    };
+                    Ok(Value::String(
+                        items
+                            .iter()
+                            .map(Value::to_display)
+                            .collect::<Vec<_>>()
+                            .join(&separator),
+                    ))
                 }
+                value if value.is_primitive() => Ok(Value::String(value.to_display())),
+                _ => Ok(Value::String(String::new())),
             }
         }
         "tojson" => {
             check_args(name, args, 1)?;
-            let val = eval(&args[0], ctx)?;
-            let json_val = val.to_json();
-            let pretty =
-                serde_json::to_string_pretty(&json_val).unwrap_or_else(|_| val.to_display());
-            Ok(Value::String(pretty))
+            let val = eval_inner(&args[0], ctx)?;
+            Ok(Value::String(val.json_text()))
         }
         "fromjson" => {
             check_args(name, args, 1)?;
-            let s = eval(&args[0], ctx)?.to_display();
-            serde_json::from_str::<JsonValue>(&s)
-                .map(|json| json_to_value(&json))
-                .map_err(|e| format!("fromJSON(): invalid JSON: {e}"))
+            let s = eval_inner(&args[0], ctx)?.to_display();
+            serde_json::from_str::<Value>(&s).map_err(|e| format!("fromJSON(): invalid JSON: {e}"))
         }
         "hashfiles" => {
             if args.is_empty() {
@@ -452,7 +341,7 @@ fn eval_function(name: &str, args: &[Expr], ctx: &ExprContext) -> Result<Value, 
 
             let mut patterns = Vec::new();
             for arg in args {
-                patterns.push(eval(arg, ctx)?.to_display());
+                patterns.push(eval_inner(arg, ctx)?.to_display());
             }
 
             hash_files(workspace, &patterns)

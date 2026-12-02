@@ -1,0 +1,48 @@
+name: Runner-only expression compatibility
+description: Compare expressions parsed in an action manifest
+inputs:
+  own:
+    default: action-value
+  extra-name:
+    description: Input name preservation fixture
+runs:
+  using: composite
+  steps:
+    - name: Prepare expression inputs
+      id: data
+      shell: bash
+      run: |
+        echo 'invalid={' >> "$GITHUB_OUTPUT"
+        echo 'literal={1}' >> "$GITHUB_OUTPUT"
+    - name: Record expression values
+      shell: bash
+      env:
+        MIXED: ${{ null == 0 && null == false && null == '' && true == '1' && false == '  ' && '01' == 1 }}
+        NUMERIC_ORDER: ${{ '2' < 10 && !('2' < '10') && false < true && true > null }}
+        NAN: ${{ !('x' < 10) && !('x' >= 0) && !('x' == 0) && 'x' != 0 }}
+        RADIX: ${{ '0xff' == 255 && '0o10' == 8 && '0xffffffff' == -1 && !('0Xff' == 255) }}
+        UNICODE: ${{ 'Ä' == 'ä' && 'σ' == 'ς' && !('ß' == 'SS') && !('ı' == 'I') && !('K' == 'K') && '𐀀' < '' }}
+        IDENTITY: ${{ matrix == matrix && matrix.item == matrix.item && matrix.item.values == matrix.item.values && matrix <= matrix && !(fromJSON('[1]') == fromJSON('[1]')) && !(matrix.item.values.* == matrix.item.values.*) }}
+        INDEX: ${{ fromJSON('[10,20]')[true] == 20 && fromJSON('[10,20]')[null] == 10 && fromJSON('[10,20]')['1.9'] == 20 }}
+        FORMAT: ${{ format('{{{0}}} {1} {2:}', steps.data.outputs.literal, 'second', true) }}
+        LAZY: ${{ format('constant', fromJSON(steps.data.outputs.invalid)) == 'constant' && format('{1}', fromJSON(steps.data.outputs.invalid), 'second') == 'second' && (true || fromJSON(steps.data.outputs.invalid)) && !(false && fromJSON(steps.data.outputs.invalid)) && !contains(fromJSON('[]'), fromJSON(steps.data.outputs.invalid)) && join(fromJSON('[1]'), fromJSON(steps.data.outputs.invalid)) == '1' }}
+        CONVERSION: ${{ format('{0}/{1}/{2}/{3}/{4}', null, true, false, fromJSON('[]'), fromJSON('{}')) }}
+        NUMBERS: ${{ format('{0}/{1}/{2}', 1e-6, 1e15, 1.2345678901234567) }}
+        JOIN: ${{ join('[1,2]') == '[1,2]' && join(fromJSON('[1,2]'), fromJSON('{}')) == '1,2' && contains(fromJSON('[1]'), true) }}
+      run: |
+        python3 -c 'import json,os; keys=["MIXED","NUMERIC_ORDER","NAN","RADIX","UNICODE","IDENTITY","INDEX","FORMAT","LAZY","CONVERSION","NUMBERS","JOIN"]; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expression-values","value":{k:os.environ[k] for k in keys}}))'
+    - name: Record action expression scope
+      shell: bash
+      if: env.SUB == 'nested'
+      env:
+        SUB: nested
+        ACTION_INPUTS: ${{ toJSON(inputs) }}
+        NAN: ${{ !NaN && NaN != NaN && !(NaN >= 1) }}
+        CASE: ${{ case(false, fromJSON('invalid'), true, 'selected', fromJSON('invalid')) }}
+        IDENTITY: ${{ case(true, inputs, null) == inputs }}
+      run: |
+        python3 - <<'PYTHON'
+        import json,os
+        inputs=json.loads(os.environ['ACTION_INPUTS'])
+        print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'expression-action','value':{'inputs':inputs,'nan':os.environ['NAN'],'case':os.environ['CASE'],'identity':os.environ['IDENTITY']}}))
+        PYTHON
