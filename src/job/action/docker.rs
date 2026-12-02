@@ -251,13 +251,22 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
 
     crate::docker::client::ensure_image(docker, params.image, None).await?;
 
-    let container_env = build_container_env(params.env);
+    let binds = build_bind_mounts(params.workspace, params.action_dir)?;
+    let mut container_env = build_container_env(params.env);
+    let summary = crate::job::summary::runtime::Scope::begin(
+        params.job_state.summary_publisher.as_ref(),
+        &params.job_state.masks,
+        params.workspace,
+        &mut container_env,
+        &params.step.id,
+        true,
+    )
+    .await?;
     let env_list: Vec<String> = container_env
         .iter()
         .map(|(k, v)| format!("{k}={v}"))
         .collect();
 
-    let binds = build_bind_mounts(params.workspace, params.action_dir)?;
     let network_mode = params
         .docker_resources
         .and_then(|r| r.network_name())
@@ -310,7 +319,14 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
             config,
         )
         .await
-        .context("creating docker action container")?;
+        .context("creating docker action container");
+    let container = match container {
+        Ok(container) => container,
+        Err(error) => {
+            crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
+            return Err(error);
+        }
+    };
 
     let container_id = container.id;
     let result = start_and_stream_logs(
@@ -323,6 +339,7 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
         params.command_policy,
     )
     .await;
+    crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
 
     stop_and_remove(docker, &container_id, "docker action").await;
     result

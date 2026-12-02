@@ -1,3 +1,5 @@
+pub(crate) mod text;
+
 use chrono::{DateTime, Utc};
 
 /// RFC3339 with 7 decimal places (100ns precision), used for timeline records.

@@ -27,3 +27,8 @@ The regex fixture includes UTF-16 captures from valid supplementary characters.
 Lone surrogate input cannot arrive through Chimera's UTF-8 line reader or be
 represented by `serde_json`, so that input is excluded from Rust fixtures. This is
 source and runtime validation, separate from the live workflow comparisons.
+
+Summary fixtures invoke the real CreateStepSummaryCommand. A DispatchProxy records
+its context publication calls and issues; it does not upload to a GitHub service.
+The retained fixtures cover payload hashes, step identities, queue selection, file
+encodings, size boundaries and scrubbed-file failures.

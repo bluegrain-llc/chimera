@@ -49,6 +49,8 @@ pub struct StepOutcome {
 }
 
 pub struct JobState {
+    pub(crate) summary_publisher: Option<super::summary::runtime::Publisher>,
+    embedded_step_ids: HashMap<String, String>,
     pub output_commands: super::output::OutputCommands,
     pub issue_context: super::issues::IssueContext,
     pub enhanced_annotations: bool,
@@ -96,6 +98,8 @@ impl JobState {
             .get("ACTIONS_STEP_DEBUG")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         Self {
+            summary_publisher: None,
+            embedded_step_ids: HashMap::new(),
             output_commands: Default::default(),
             issue_context: Default::default(),
             enhanced_annotations: false,
@@ -117,6 +121,13 @@ impl JobState {
             default_shell: None,
             debug_enabled,
         }
+    }
+
+    pub(crate) fn embedded_step_id(&mut self, key: &str) -> String {
+        self.embedded_step_ids
+            .entry(key.to_string())
+            .or_insert_with(|| uuid::Uuid::new_v4().to_string())
+            .clone()
     }
 }
 
@@ -402,7 +413,7 @@ pub async fn run_host_step(
         .get("script")
         .context("step has no 'script' input")?;
 
-    let env = build_step_env(step, job_state, workspace, base_env);
+    let mut env = build_step_env(step, job_state, workspace, base_env);
 
     let expr_ctx =
         ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
@@ -427,6 +438,15 @@ pub async fn run_host_step(
     let argv = shell.command(&script_file.to_string_lossy());
     let (program, args) = argv.split_first().context("shell command is empty")?;
     let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+    let summary = super::summary::runtime::Scope::begin(
+        job_state.summary_publisher.as_ref(),
+        &job_state.masks,
+        workspace,
+        &mut env,
+        &step.id,
+        false,
+    )
+    .await?;
     let result = run_process(
         program,
         &args,
@@ -439,6 +459,7 @@ pub async fn run_host_step(
         ProcessKind::Script,
     )
     .await;
+    super::summary::runtime::Scope::complete(summary, log_sender).await;
 
     // Re-key saved state from the empty-key bucket into the correct action-keyed bucket
     if let Some(unnamed_state) = job_state.action_states.remove("") {
@@ -469,7 +490,7 @@ pub async fn run_container_step(
         .get("script")
         .context("step has no 'script' input")?;
 
-    let env = build_step_env(step, job_state, workspace, base_env);
+    let mut env = build_step_env(step, job_state, workspace, base_env);
 
     let expr_ctx =
         ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
@@ -498,6 +519,15 @@ pub async fn run_container_step(
         None => "/github/workspace".into(),
     };
 
+    let summary = super::summary::runtime::Scope::begin(
+        job_state.summary_publisher.as_ref(),
+        &job_state.masks,
+        workspace,
+        &mut env,
+        &step.id,
+        true,
+    )
+    .await?;
     let result = crate::docker::exec::docker_exec(
         docker_resources.docker(),
         container_id,
@@ -511,6 +541,7 @@ pub async fn run_container_step(
         ProcessKind::Script,
     )
     .await;
+    super::summary::runtime::Scope::complete(summary, log_sender).await;
 
     // Re-key saved state from the empty-key bucket into the correct action-keyed bucket
     if let Some(unnamed_state) = job_state.action_states.remove("") {
@@ -941,6 +972,12 @@ pub async fn run_all_steps(
         )
     });
     let job_log_tx = job_logger.as_ref().map(JobLogger::sender);
+    let (publisher, summary_uploads) = super::summary::runtime::Publisher::start(
+        job_client.clone(),
+        manifest.plan.clone(),
+        masks.clone(),
+    );
+    job_state.summary_publisher = Some(publisher);
 
     // --- Pre steps ---
     // Actions can define a `pre` entry point in their action.yml (e.g.
@@ -1449,6 +1486,10 @@ pub async fn run_all_steps(
         }
     }
 
+    drop(job_state.summary_publisher.take());
+    if let Err(error) = summary_uploads.await {
+        warn!(error = %error, "summary upload worker failed; continuing");
+    }
     update_job_status(
         &mut job_state.context_data,
         job_failed,

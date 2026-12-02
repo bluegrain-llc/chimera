@@ -14,6 +14,8 @@ use super::timeline::TimelineRecord;
 use crate::github::auth::TokenManager;
 use crate::utils::format_results_timestamp;
 
+mod summary;
+
 #[derive(Debug, thiserror::Error)]
 #[error("deserializing normalized manifest")]
 pub struct UnreadableJob {

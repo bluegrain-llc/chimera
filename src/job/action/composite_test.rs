@@ -571,6 +571,7 @@ with:
 
     let step = nested_action_step(
         &sub_step,
+        "embedded-step-id".into(),
         "./.github/actions/inner",
         inputs,
         own_env,
