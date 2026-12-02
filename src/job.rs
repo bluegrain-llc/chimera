@@ -2,6 +2,7 @@ pub mod action;
 pub mod cancel;
 pub mod client;
 pub mod commands;
+mod env_file;
 mod environment;
 pub mod execute;
 pub mod expression;

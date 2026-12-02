@@ -1,0 +1,596 @@
+{
+  "source": "https://github.com/actions/runner/blob/d1eb12d4b115c301201de27d667284e1a80f2ab5/src/Runner.Worker/FileCommandManager.cs#L340",
+  "runtime": {
+    "runtime": ".NET 8.0.33",
+    "worker": "Runner.Worker, Version=2.338.2.0, Culture=neutral, PublicKeyToken=null",
+    "probeVersion": 2,
+    "operations": [
+      "regex",
+      "matcher",
+      "command",
+      "timespan",
+      "casefold",
+      "blocks",
+      "configText",
+      "configFile",
+      "outputColor",
+      "summaryFile",
+      "envFile"
+    ]
+  },
+  "cases": [
+    {
+      "name": "empty",
+      "text": "",
+      "expected": {
+        "pairs": [],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "blank-lines",
+      "text": "\n\n",
+      "expected": {
+        "pairs": [],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "no-final-newline",
+      "text": "A=B",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "empty-name",
+      "text": "=value",
+      "expected": {
+        "pairs": [
+          {
+            "key": "",
+            "value": "value"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "empty-key-and-value",
+      "text": "=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "",
+            "value": ""
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "empty-value",
+      "text": "A=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": ""
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "spaces",
+      "text": "A = value ",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A ",
+            "value": " value "
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "name-spaces",
+      "text": "name with spaces=value",
+      "expected": {
+        "pairs": [
+          {
+            "key": "name with spaces",
+            "value": "value"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "extra-equals",
+      "text": "A=B=C",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B=C"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "equals-before-heredoc",
+      "text": "A=B<<EOF",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B<<EOF"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-before-equals",
+      "text": "A<<EOF=tail\nv\nEOF=tail\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "v"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-lines",
+      "text": "A<<EOF\none\nsecond\nEOF\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "one\nsecond"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "empty-heredoc-no-final-newline",
+      "text": "A<<EOF\nEOF",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": ""
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-no-final-newline",
+      "text": "A<<EOF\none\nEOF",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "one"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-unterminated-line",
+      "text": "A<<EOF\none",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid value. EOF marker missing new line.",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "heredoc-unmatched",
+      "text": "A<<EOF\none\n",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid value. Matching delimiter not found 'EOF'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "heredoc-no-body",
+      "text": "A<<EOF",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid value. Matching delimiter not found 'EOF'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "heredoc-empty-name",
+      "text": "<<EOF\nv\nEOF\n",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid format '<<EOF'. Name must not be empty and delimiter must not be empty",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "heredoc-empty-delimiter",
+      "text": "A<<\nv\n",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid format 'A<<'. Name must not be empty and delimiter must not be empty",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "space-line",
+      "text": " ",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid format ' '",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "comment",
+      "text": "# comment",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid format '# comment'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "invalid-first",
+      "text": "A\nB=C",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid format 'A'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "partial-application",
+      "text": "A=B\nmalformed\nC=D",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B"
+          }
+        ],
+        "error": "Invalid format 'malformed'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "partial-heredoc",
+      "text": "A<<E\nx\nE\nbad",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "x"
+          }
+        ],
+        "error": "Invalid format 'bad'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "crlf-normal",
+      "text": "A=B\r\nC=D\r\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B\r"
+          },
+          {
+            "key": "C",
+            "value": "D\r"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "crlf-heredoc",
+      "text": "A<<E\r\none\r\ntwo\r\nE\r\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "one\r\ntwo\r"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "cr-only",
+      "text": "A=B\rC=D\r",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "B\rC=D\r"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-crlf-mismatch",
+      "text": "A<<E\r\none\r\nE\n",
+      "expected": {
+        "pairs": [],
+        "error": "Invalid value. Matching delimiter not found 'E\r'",
+        "errorType": "Exception"
+      }
+    },
+    {
+      "name": "unicode",
+      "text": "名前=値\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "名前",
+            "value": "値"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "nul-value",
+      "text": "A=one\u0000two\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "one\u0000two"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "duplicate",
+      "text": "A=first\nA=last\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "first"
+          },
+          {
+            "key": "A",
+            "value": "last"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-blank-lines",
+      "text": "A<<E\n\none\n\nE\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "\none\n"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "delimiter-whitespace",
+      "text": "A<< E \nx\n E \n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "x"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "heredoc-one-empty-line",
+      "text": "A<<E\n\nE\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": ""
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "escaped-name",
+      "text": "A\\n=literal\n",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A\\n",
+            "value": "literal"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf-8-bom",
+      "bytes": "77u/QT3DqQo=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "é"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf-16-le-bom",
+      "bytes": "//5BAD0A6QAKAA==",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "é"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf-16-be-bom",
+      "bytes": "/v8AQQA9AOkACg==",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "é"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf-32-le-bom",
+      "bytes": "//4AAEEAAAA9AAAA6QAAAAoAAAA=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "é"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf-32-be-bom",
+      "bytes": "AAD+/wAAAEEAAAA9AAAA6QAAAAo=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "é"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "invalid-utf8",
+      "bytes": "QT3//go=",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "��"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf16-unpaired",
+      "bytes": "//5BAD0AANgKAA==",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "�"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "utf32-truncated",
+      "bytes": "//4AAEEAAAA9AAAA/w==",
+      "expected": {
+        "pairs": [
+          {
+            "key": "A",
+            "value": "�"
+          }
+        ],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "missing",
+      "mode": "missing",
+      "expected": {
+        "pairs": [],
+        "error": null,
+        "errorType": null
+      }
+    },
+    {
+      "name": "directory",
+      "mode": "directory",
+      "expected": {
+        "pairs": [],
+        "error": "Access to the path '<ROOT>/command' is denied.",
+        "errorType": "UnauthorizedAccessException"
+      }
+    }
+  ]
+}

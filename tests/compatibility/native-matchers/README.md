@@ -3,6 +3,9 @@ This probe runs the actual `Runner.Worker` assembly and .NET runtime bundled wit
 It is an optional fixture verification tool; Rust builds and CI use the recorded
 fixtures and do not require .NET.
 
+All C# sources in this directory are test helpers. They are built only by the
+explicit reference-fixture tool and are outside Chimera's production build.
+
 With an extracted official Linux runner and a .NET 8 SDK, run from the repository:
 
 ```sh
@@ -32,3 +35,8 @@ Summary fixtures invoke the real CreateStepSummaryCommand. A DispatchProxy recor
 its context publication calls and issues; it does not upload to a GitHub service.
 The retained fixtures cover payload hashes, step identities, queue selection, file
 encodings, size boundaries and scrubbed-file failures.
+
+Environment-file fixtures call the real EnvFileKeyValuePairs iterator, retaining
+assignments yielded before an error. Linux newline handling, heredoc termination,
+empty names, BOM decoding and malformed input are recorded without reimplementing
+the parser in the C# helper.

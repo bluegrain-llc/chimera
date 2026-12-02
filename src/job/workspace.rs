@@ -204,34 +204,9 @@ impl Workspace {
 }
 
 fn parse_env_file(content: &str) -> Result<HashMap<String, String>> {
-    let mut result = HashMap::new();
-    let mut lines = content.lines().peekable();
-
-    while let Some(line) = lines.next() {
-        if line.is_empty() {
-            continue;
-        }
-
-        // Check for heredoc format: KEY<<DELIMITER
-        if let Some(heredoc_pos) = line.find("<<") {
-            let key = &line[..heredoc_pos];
-            let delimiter = &line[heredoc_pos + 2..];
-            let mut value_lines = Vec::new();
-            for heredoc_line in lines.by_ref() {
-                if heredoc_line == delimiter {
-                    break;
-                }
-                value_lines.push(heredoc_line);
-            }
-            result.insert(key.to_string(), value_lines.join("\n"));
-        } else if let Some(eq_pos) = line.find('=') {
-            let key = &line[..eq_pos];
-            let value = &line[eq_pos + 1..];
-            result.insert(key.to_string(), value.to_string());
-        }
-    }
-
-    Ok(result)
+    super::env_file::Pairs::new(content.to_string())
+        .collect::<std::result::Result<HashMap<_, _>, _>>()
+        .map_err(Into::into)
 }
 
 #[cfg(test)]

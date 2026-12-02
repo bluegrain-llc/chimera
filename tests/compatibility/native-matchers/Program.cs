@@ -11,8 +11,9 @@ while ((line=Console.ReadLine())!=null) {
         var input=JObject.Parse(line);
         object? result=null;
         switch ((string?)input["op"]) {
+            case "envFile": result=EnvFileProbe.Run(input);break;
             case "summaryFile": result=SummaryProbe.Run(input);break;
-            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor","summaryFile"} };break;
+            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor","summaryFile","envFile"} };break;
             case "outputColor": {
                 var type=typeof(GitHub.Runner.Worker.Handlers.OutputManager);
                 var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
