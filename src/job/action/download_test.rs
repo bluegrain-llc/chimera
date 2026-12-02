@@ -355,6 +355,38 @@ async fn archive_retries_and_cross_host_redirect_strips_scoped_authorization() {
 }
 
 #[tokio::test]
+async fn same_origin_redirect_also_clears_scoped_authorization() {
+    use wiremock::matchers::{method, path};
+    let server = wiremock::MockServer::start().await;
+    mount_resolution(&server, scoped_info(&server, "scoped")).await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/scoped/archive"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(302).insert_header("location", "/same-origin"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    wiremock::Mock::given(method("GET"))
+        .and(path("/same-origin"))
+        .respond_with(
+            wiremock::ResponseTemplate::new(200)
+                .set_body_bytes(make_test_tarball(&[("action.yml", "same-origin")])),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+    service_cache(&server, tmp.path().join("actions"))
+        .get_action(&remote("v4"), tmp.path(), "token")
+        .await
+        .unwrap();
+    let requests = server.received_requests().await.unwrap();
+    assert!(requests[1].headers.contains_key("authorization"));
+    assert!(!requests[2].headers.contains_key("authorization"));
+}
+
+#[tokio::test]
 async fn resolution_validates_identity_and_full_commit_before_using_cache() {
     for (repository, commit) in [
         ("../escape", NEW_COMMIT),

@@ -279,6 +279,52 @@ impl DownloadHttp {
         }
     }
 
+    async fn request_archive(&self, url: Url, auth: Option<&str>) -> Result<reqwest::Response> {
+        // HttpClientHandler (used by the official runner) clears Authorization
+        // on every redirect. reqwest's default keeps it for the same origin.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(30))
+            .build()
+            .context("building action archive HTTP client")?;
+        let mut url = url;
+        for redirects in 0..=50 {
+            let mut request = client
+                .get(url.clone())
+                .header("User-Agent", "chimera")
+                .timeout(Duration::from_secs(20 * 60));
+            if redirects == 0
+                && let Some(auth) = auth
+            {
+                request = request.header("Authorization", auth);
+            }
+            let response = request.send().await.map_err(|_| {
+                anyhow::anyhow!("could not download action archive: HTTP request failed")
+            })?;
+            if !matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+                return Ok(response);
+            }
+            let Some(location) = response.headers().get("Location") else {
+                return Ok(response);
+            };
+            if redirects == 50 {
+                bail!("action archive exceeded the redirect limit");
+            }
+            let location = location
+                .to_str()
+                .context("invalid action archive redirect header")?;
+            let next = url
+                .join(location)
+                .map_err(|_| anyhow::anyhow!("invalid action archive redirect URL"))?;
+            let next = http_url(next.as_str())?;
+            if url.scheme() == "https" && next.scheme() != "https" {
+                bail!("action archive redirect would downgrade HTTPS");
+            }
+            url = next;
+        }
+        bail!("action archive exceeded the redirect limit")
+    }
+
     pub(super) async fn send(
         &self,
         method: Method,
@@ -307,12 +353,17 @@ impl DownloadHttp {
             }
             let mut delay = self.retry_delay;
             let result = async {
-                let response = request
-                    .send()
-                    .await
-                    // reqwest errors contain the full URL, including signed query
-                    // strings. Never attach them to user-visible error chains.
-                    .map_err(|_| anyhow::anyhow!("could not {operation}: HTTP request failed"))?;
+                let response = if resolving {
+                    request
+                        .send()
+                        .await
+                        // reqwest errors contain signed query strings.
+                        .map_err(|_| {
+                            anyhow::anyhow!("could not {operation}: HTTP request failed")
+                        })?
+                } else {
+                    self.request_archive(url.clone(), auth.as_deref()).await?
+                };
                 let status = response.status();
                 if !status.is_success() {
                     if let Some(seconds) = response
@@ -333,7 +384,9 @@ impl DownloadHttp {
             let result = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => bail!("action download cancelled"),
-                result = result => result,
+                result = tokio::time::timeout(Duration::from_secs(20 * 60), result) => {
+                    result.unwrap_or_else(|_| Err(anyhow::anyhow!("could not {operation}: HTTP request timed out")))
+                },
             };
             match result {
                 Ok(Ok(bytes)) => return Ok(bytes),
