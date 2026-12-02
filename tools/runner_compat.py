@@ -38,6 +38,11 @@ REQUIRED_BY_VERSION = {
         "expression-format-cleanup", "expression-format-result", "expression-reusable-context"},
 }
 
+REQUIRED_BY_VERSION[4] = REQUIRED_BY_VERSION[3] | {
+    "hash-values", "hash-expected", "hash-links", "hash-links-expected", "hash-error-results",
+} | {f"hash-error-{stage}-{mode}" for stage in ("prepare", "cleanup")
+     for mode in ("traversal", "broken", "unreadable")}
+
 
 class CompatibilityError(Exception):
     pass
@@ -209,6 +214,14 @@ def compare(official, chimera, output):
     if expected["observations"]["suite"].get("version", 1) >= 3:
         if expected["jobs"].get("expression-format-failure", {}).get("conclusion") != "failure":
             raise CompatibilityError("Official invalid format fixture did not fail")
+    if expected["observations"]["suite"].get("version", 1) >= 4:
+        if expected["jobs"].get("hashes", {}).get("conclusion") != "success":
+            raise CompatibilityError("Official hash values fixture did not succeed")
+        for mode in ("traversal", "broken", "unreadable"):
+            if expected["jobs"].get(f"hash-errors ({mode})", {}).get("conclusion") != "failure":
+                raise CompatibilityError(f"Official hash {mode} fixture did not fail")
+            if f"hash-unexpected-{mode}" in expected["observations"]:
+                raise CompatibilityError(f"Official hash {mode} fixture unexpectedly executed")
     keys = ["conclusion", "jobs", "observations"]
     left = {key: expected[key] for key in keys}
     right = {key: actual[key] for key in keys}

@@ -1,6 +1,7 @@
 mod context;
 mod eval;
 mod format;
+mod hash_files;
 mod parser;
 mod token;
 mod value;

@@ -48,7 +48,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":3,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":4,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -100,6 +100,161 @@ jobs:
           CONCLUSION: ${{ steps.soft.conclusion }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"soft-failure","value":{"outcome":os.environ["OUTCOME"],"conclusion":os.environ["CONCLUSION"]}}))'
+
+  hashes:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Prepare hash fixtures
+        id: fixture
+        run: |
+          python3 - <<'PYTHON'
+          import os,pathlib,shutil
+          root=pathlib.Path('hash-fixture')
+          shutil.rmtree(root,ignore_errors=True)
+          root.mkdir()
+          files={'a.txt':'a','b.txt':'b','exclude.txt':'exclude','empty.txt':'','.hidden':'dot','UPPER.TXT':'upper','dir/inner.txt':'inner','dir/deep/data':'deep','literal[.txt':'bracket','literal*.txt':'star','𐀀':'unicode','ambiguous-one/a':'ab','ambiguous-one/b':'c','ambiguous-two/a':'a','ambiguous-two/b':'bc'}
+          for name,value in files.items():
+              path=root/name
+              path.parent.mkdir(parents=True,exist_ok=True)
+              path.write_text(value)
+          outside=pathlib.Path(os.environ['RUNNER_TEMP'])/'hash-outside'
+          outside.write_text('outside')
+          external=pathlib.Path(os.environ['RUNNER_TEMP'])/'hash-outside-dir'
+          shutil.rmtree(external,ignore_errors=True)
+          external.mkdir()
+          (external/'data').write_text('outside-dir')
+          for name,target in {'file-link':'a.txt','outside-link':str(outside),'dir-link':'dir','out-dir-link':str(external),'dir/cycle':'.'}.items():
+              (root/name).symlink_to(target)
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('outside='+str(outside)+'\n')
+              output.write('multiline<<PATTERNS\n# comment\nhash-fixture/a.txt\nhash-fixture/b.txt\nPATTERNS\n')
+              output.write('bom=\ufeffhash-fixture/a.txt\n')
+          PYTHON
+      - name: Record hash values and independent expectations
+        env:
+          SINGLE: ${{ hashFiles('hash-fixture/a.txt') }}
+          PAIR: ${{ hashFiles('hash-fixture/a.txt', 'hash-fixture/b.txt') }}
+          REVERSE: ${{ hashFiles('hash-fixture/b.txt', 'hash-fixture/a.txt') }}
+          DUPLICATE: ${{ hashFiles('hash-fixture/a.txt', 'hash-fixture/a.txt') }}
+          GLOB: ${{ hashFiles('hash-fixture/*.txt') }}
+          EXCLUDE: ${{ hashFiles('hash-fixture/*.txt', '!hash-fixture/exclude.txt') }}
+          REINCLUDE: ${{ hashFiles('hash-fixture/*.txt', '!hash-fixture/a.txt', 'hash-fixture/a.txt') }}
+          EXCLUDE_FIRST: ${{ hashFiles('!hash-fixture/a.txt', 'hash-fixture/*.txt') }}
+          DIRECTORY: ${{ hashFiles('hash-fixture/dir') }}
+          DIRECTORY_SLASH: ${{ hashFiles('hash-fixture/dir/') }}
+          ANCESTOR_ROOT: ${{ hashFiles('hash-fixture/dir/inner.txt', 'hash-fixture/dir') }}
+          RECURSIVE: ${{ hashFiles('hash-fixture/dir/**') }}
+          HIDDEN: ${{ hashFiles('hash-fixture/.*') }}
+          CASE: ${{ hashFiles('hash-fixture/*.TXT') }}
+          EMPTY_FILE: ${{ hashFiles('hash-fixture/empty.txt') }}
+          NO_MATCH: ${{ hashFiles('hash-fixture/missing.*') }}
+          CLASS: ${{ hashFiles('hash-fixture/[ab].txt') }}
+          BRACKET: ${{ hashFiles('hash-fixture/literal[.txt') }}
+          STAR: ${{ hashFiles('hash-fixture/literal\*.txt') }}
+          UTF16_ONE: ${{ hashFiles('hash-fixture/?') }}
+          UTF16_TWO: ${{ hashFiles('hash-fixture/??') }}
+          MULTILINE: ${{ hashFiles(steps.fixture.outputs.multiline) }}
+          BOM: ${{ hashFiles(steps.fixture.outputs.bom) }}
+          AMBIGUOUS_ONE: ${{ hashFiles('hash-fixture/ambiguous-one/*') }}
+          AMBIGUOUS_TWO: ${{ hashFiles('hash-fixture/ambiguous-two/*') }}
+          ABSOLUTE: ${{ hashFiles(format('{0}/hash-fixture/a.txt', github.workspace)) }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib,json,os
+          def h(*values):
+              return hashlib.sha256(b''.join(hashlib.sha256(value.encode()).digest() for value in values)).hexdigest()
+          glob=h('a','b','','exclude','star','bracket')
+          directory=h('deep','inner')
+          expected={'SINGLE':h('a'),'PAIR':h('a','b'),'REVERSE':h('b','a'),'DUPLICATE':h('a'),'GLOB':glob,'EXCLUDE':h('a','b','','star','bracket'),'REINCLUDE':glob,'EXCLUDE_FIRST':glob,'DIRECTORY':directory,'DIRECTORY_SLASH':directory,'ANCESTOR_ROOT':directory,'RECURSIVE':directory,'HIDDEN':h('dot'),'CASE':h('upper'),'EMPTY_FILE':h(''),'NO_MATCH':'','CLASS':h('a','b'),'BRACKET':h('bracket'),'STAR':h('star'),'UTF16_ONE':'','UTF16_TWO':h('unicode'),'MULTILINE':h('a','b'),'BOM':h('a'),'AMBIGUOUS_ONE':h('ab','c'),'AMBIGUOUS_TWO':h('a','bc'),'ABSOLUTE':h('a')}
+          actual={key:os.environ[key] for key in expected}
+          for case,value in [('hash-values',actual),('hash-expected',expected)]:
+              print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':case,'value':value}))
+          assert actual==expected,(actual,expected)
+          PYTHON
+      - name: Record link and workspace boundary behavior
+        env:
+          FILE: ${{ hashFiles('hash-fixture/file-link') }}
+          OUTSIDE_FILE: ${{ hashFiles('hash-fixture/outside-link') }}
+          DIRECTORY_DEFAULT: ${{ hashFiles('hash-fixture/dir-link') }}
+          DIRECTORY_FOLLOW: ${{ hashFiles('--FOLLOW-SYMBOLIC-LINKS', 'hash-fixture/dir-link') }}
+          OUTSIDE_DIRECTORY: ${{ hashFiles('--follow-symbolic-links', 'hash-fixture/outside-dir-link') }}
+          OUTSIDE_ABSOLUTE: ${{ hashFiles(steps.fixture.outputs.outside) }}
+        run: |
+          python3 - <<'PYTHON'
+          import hashlib,json,os
+          def h(*values):
+              return hashlib.sha256(b''.join(hashlib.sha256(value.encode()).digest() for value in values)).hexdigest()
+          expected={'FILE':h('a'),'OUTSIDE_FILE':h('outside'),'DIRECTORY_DEFAULT':'','DIRECTORY_FOLLOW':h('deep','inner'),'OUTSIDE_DIRECTORY':h('outside-dir'),'OUTSIDE_ABSOLUTE':''}
+          actual={key:os.environ[key] for key in expected}
+          for case,value in [('hash-links',actual),('hash-links-expected',expected)]:
+              print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':case,'value':value}))
+          assert actual==expected,(actual,expected)
+          PYTHON
+      - name: Clean hash fixtures
+        if: always()
+        run: |
+          rm -rf hash-fixture "$RUNNER_TEMP/hash-outside" "$RUNNER_TEMP/hash-outside-dir"
+
+  hash-errors:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [traversal, broken, unreadable]
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Prepare hash failure
+        id: fixture
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          python3 - <<'PYTHON'
+          import json,os,pathlib,shutil
+          root=pathlib.Path('hash-error')
+          shutil.rmtree(root,ignore_errors=True)
+          root.mkdir()
+          mode=os.environ['MODE']
+          if mode=='traversal':
+              pattern='../hash-outside'
+          elif mode=='broken':
+              (root/'broken').symlink_to('missing')
+              pattern='hash-error/broken'
+          else:
+              assert os.geteuid()!=0,'Unreadable fixture requires non-root runner pools'
+              file=root/'unreadable'
+              file.write_text('unreadable')
+              file.chmod(0)
+              pattern='hash-error/unreadable'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output:
+              output.write('pattern='+pattern+'\n')
+          print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'hash-error-prepare-'+mode,'value':True}))
+          PYTHON
+      - name: Evaluate failing hash
+        env:
+          HASH: ${{ hashFiles(steps.fixture.outputs.pattern) }}
+          MODE: ${{ matrix.mode }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"hash-unexpected-"+os.environ["MODE"],"value":os.environ["HASH"]}))'
+      - name: Record hash failure cleanup
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          rm -rf hash-error
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"hash-error-cleanup-"+os.environ["MODE"],"value":True}))'
+
+  hash-error-results:
+    needs: hash-errors
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record hash failure results
+        env:
+          RESULT: ${{ needs.hash-errors.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"hash-error-results","value":os.environ["RESULT"]}))'
 
   expressions:
     needs: core

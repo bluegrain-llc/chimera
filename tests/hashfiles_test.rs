@@ -2,6 +2,58 @@ mod common;
 
 use chimera::job::client::JobConclusion;
 use common::*;
+use serde_json::json;
+
+#[tokio::test]
+async fn known_hashes_exclusions_and_order_reach_job_outputs() {
+    let env = TestEnv::setup().await;
+    for (name, value) in [("a.txt", "a"), ("b.txt", "b"), ("exclude.txt", "exclude")] {
+        std::fs::write(env.workspace.workspace_dir().join(name), value).unwrap();
+    }
+    let mut manifest = manifest_with_steps(
+        vec![
+            script_step(
+                "calculate",
+                r#"
+            test "${{ hashFiles('a.txt') }}" = bf5d3affb73efd2ec6c36ad3112dd933efed63c4e1cbffcfa88e2759c144f2d8
+            test "${{ hashFiles('b.txt', 'a.txt') }}" = 18d79cb747ea174c59f3a3b41768672526d56fecc58360a99d283d0f9b0a3cc0
+            echo "selected=${{ hashFiles('*.txt', '!exclude.txt') }}" >> "$GITHUB_OUTPUT"
+        "#,
+            ),
+            script_step(
+                "read",
+                r#"test "${{ steps.calculate.outputs.selected }}" = e5a01fee14e0ed5c48714f22180f25ad8365b53f9779f79dc4a3d7e93963f94a"#,
+            ),
+        ],
+        &env.mock_server.uri(),
+    );
+    manifest.job_outputs =
+        Some(json!({"cache_key":"cache-${{ steps.calculate.outputs.selected }}"}));
+    let (conclusion, outputs) = env.run(&manifest).await.unwrap();
+    assert_eq!(conclusion, JobConclusion::Succeeded);
+    assert_eq!(
+        outputs["cache_key"],
+        "cache-e5a01fee14e0ed5c48714f22180f25ad8365b53f9779f79dc4a3d7e93963f94a"
+    );
+}
+
+#[tokio::test]
+async fn invalid_hash_pattern_fails_the_step_and_allows_cleanup() {
+    let env = TestEnv::setup().await;
+    let mut cleanup = script_step("cleanup", "echo 'reached=yes' >> \"$GITHUB_OUTPUT\"");
+    cleanup["condition"] = "always()".into();
+    let mut manifest = manifest_with_steps(
+        vec![
+            script_step("invalid", "echo ${{ hashFiles('../outside') }}"),
+            cleanup,
+        ],
+        &env.mock_server.uri(),
+    );
+    manifest.job_outputs = Some(json!({"cleanup":"${{ steps.cleanup.outputs.reached }}"}));
+    let (conclusion, outputs) = env.run(&manifest).await.unwrap();
+    assert_eq!(conclusion, JobConclusion::Failed);
+    assert_eq!(outputs["cleanup"], "yes");
+}
 
 #[tokio::test]
 async fn returns_hex_and_is_deterministic() {

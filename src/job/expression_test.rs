@@ -891,10 +891,10 @@ fn hash_files_single_file() {
     assert_eq!(result.len(), 64); // SHA-256 hex is 64 chars
     assert_ne!(result, "");
 
-    // Verify against known SHA-256 of "hello world"
+    // Independently derived SHA-256 of the binary SHA-256 digest of "hello world"
     assert_eq!(
         result,
-        "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        "bc62d4b80d9e36da29c16c5d4d9f11731f36052c72401a76c23c0fb5a9b74423"
     );
 }
 
@@ -1794,14 +1794,11 @@ fn job_services_port_numeric_bracket() {
 }
 
 #[test]
-fn hash_files_ignores_files_outside_the_workspace() {
+fn hash_files_rejects_parent_segments_and_ignores_absolute_paths_outside_workspace() {
     let root = tempfile::tempdir().unwrap();
     let workspace = root.path().join("workspace");
     std::fs::create_dir(&workspace).unwrap();
     std::fs::write(root.path().join("outside.txt"), b"secret").unwrap();
-    #[cfg(unix)]
-    std::os::unix::fs::symlink(root.path().join("outside.txt"), workspace.join("link.txt"))
-        .unwrap();
 
     let mut env = HashMap::new();
     env.insert(
@@ -1810,15 +1807,9 @@ fn hash_files_ignores_files_outside_the_workspace() {
     );
     let ctx = ctx_with_env(&env);
 
-    let via_parent = parse_and_eval("hashFiles('../outside.txt')", &ctx)
-        .unwrap()
-        .to_display();
-    let via_symlink = parse_and_eval("hashFiles('link.txt')", &ctx)
-        .unwrap()
-        .to_display();
-
-    assert_eq!(via_parent, "");
-    assert_eq!(via_symlink, "");
+    assert!(parse_and_eval("hashFiles('../outside.txt')", &ctx).is_err());
+    let outside = format!("hashFiles('{}')", root.path().join("outside.txt").display());
+    assert_eq!(parse_and_eval(&outside, &ctx).unwrap().to_display(), "");
 }
 
 #[test]
