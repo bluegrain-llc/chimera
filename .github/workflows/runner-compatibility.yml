@@ -1,0 +1,227 @@
+name: Runner compatibility
+run-name: Runner compatibility / ${{ inputs.comparison_id }} / ${{ inputs.engine }}
+on:
+  workflow_dispatch:
+    inputs:
+      runner_labels:
+        description: JSON array selecting a dedicated pre-provisioned runner pool
+        required: true
+        type: string
+      fixture_sha:
+        description: Full commit shared by both comparison runs
+        required: true
+        type: string
+      comparison_id:
+        required: true
+        type: string
+      engine:
+        required: true
+        type: choice
+        options: [official, chimera]
+      live_services:
+        description: Exercise artifact and OIDC endpoints
+        type: boolean
+        default: false
+      containers:
+        description: Exercise Docker and Alpine (requires Docker on both pools)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  core:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.lifecycle.outputs.version }}
+    steps:
+      - name: Record fixture inputs
+        env:
+          FIXTURE_SHA: ${{ inputs.fixture_sha }}
+          CONTAINERS: ${{ inputs.containers }}
+          LIVE_SERVICES: ${{ inputs.live_services }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Lifecycle
+        id: lifecycle
+        uses: ./.github/actions/compat-lifecycle
+      - name: Record expressions and hashes
+        env:
+          MIXED_EQUAL: ${{ null == 0 }}
+          MIXED_ORDER: ${{ '2' < 10 }}
+          COLLECTION_EQUAL: ${{ fromJSON('[1]') == fromJSON('[1]') }}
+          FORMAT: ${{ format('{0} {1}', '{1}', 'second') }}
+          WHOLE_ENV: ${{ toJSON(vars) }}
+          HASH_SINGLE: ${{ hashFiles('tests/compatibility/data/a.txt') }}
+          HASH_MULTIPLE: ${{ hashFiles('tests/compatibility/data/*.txt') }}
+          HASH_EXCLUDE: ${{ hashFiles('tests/compatibility/data/*.txt', '!tests/compatibility/data/exclude.txt') }}
+          HASH_EMPTY: ${{ hashFiles('tests/compatibility/data/missing.*') }}
+          ACTION_OUTPUT: ${{ steps.lifecycle.outputs.version }}
+        run: |
+          python3 -c 'import json,os; keys=["MIXED_EQUAL","MIXED_ORDER","COLLECTION_EQUAL","FORMAT","WHOLE_ENV","HASH_SINGLE","HASH_MULTIPLE","HASH_EXCLUDE","HASH_EMPTY","ACTION_OUTPUT"]; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expressions-hashes","value":{k:os.environ[k] for k in keys}}))'
+      - name: Write environment and path files
+        run: |
+          printf 'COMPAT_ENV<<END\nfirst\nsecond\nEND\nPREVIOUS_ENV_FILE=%s\n' "$GITHUB_ENV" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/compat-bin"
+          echo "$RUNNER_TEMP/compat-bin" >> "$GITHUB_PATH"
+      - name: Record environment file isolation
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"environment-files","value":{"value":os.environ.get("COMPAT_ENV"),"changed":os.environ["PREVIOUS_ENV_FILE"]!=os.environ["GITHUB_ENV"],"path":os.environ["PATH"].split(os.pathsep)[0].endswith("/compat-bin")}}))'
+      - name: Commands and annotations
+        run: |
+          echo '::notice file=tests/compatibility/data/a.txt,line=1,title=fixture::notice message'
+          echo '::warning file=tests/compatibility/data/b.txt,line=1,endLine=1,col=1,endColumn=2,title=fixture::warning message'
+          echo '::SeT-OuTpUt NaMe=mixed_case::accepted'
+      - name: Secret masking and summary
+        run: |
+          echo '::add-mask::compatibility-synthetic-secret-12345'
+          python3 -c 'import base64,json; value="compatibility-synthetic-secret-12345"; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"masking","value":{"literal":value,"base64":base64.b64encode(value.encode()).decode()}}))'
+          printf '# Compatibility summary\n\ncompatibility-synthetic-secret-12345\n' >> "$GITHUB_STEP_SUMMARY"
+      - name: Soft failure
+        id: soft
+        continue-on-error: true
+        run: exit 23
+      - name: Record soft failure
+        if: always()
+        env:
+          OUTCOME: ${{ steps.soft.outcome }}
+          CONCLUSION: ${{ steps.soft.conclusion }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"soft-failure","value":{"outcome":os.environ["OUTCOME"],"conclusion":os.environ["CONCLUSION"]}}))'
+
+  needs:
+    needs: core
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record downstream job output
+        env:
+          RELEASE: ${{ needs.core.outputs.release }}
+          ALL_OUTPUTS: ${{ toJSON(needs.core.outputs) }}
+          RESULT: ${{ needs.core.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"needs","value":{"release":os.environ["RELEASE"],"undeclared":json.loads(os.environ["ALL_OUTPUTS"]).get("version",""),"result":os.environ["RESULT"]}}))'
+
+  matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        value: [one, two]
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record server-expanded matrix
+        env:
+          VALUE: ${{ matrix.value }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"matrix-"+os.environ["VALUE"],"value":os.environ["VALUE"]}))'
+
+  reusable:
+    uses: ./.github/workflows/runner-compatibility-reusable.yml
+    with:
+      runner_labels: ${{ inputs.runner_labels }}
+      fixture_sha: ${{ inputs.fixture_sha }}
+      message: reusable-fixture
+
+  reusable-output:
+    needs: reusable
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record reusable output handoff
+        env:
+          FORWARDED: ${{ needs.reusable.outputs.forwarded }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"reusable-output","value":os.environ["FORWARDED"]}))'
+
+  post-failure:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Lifecycle that fails cleanup
+        uses: ./.github/actions/compat-lifecycle
+        with:
+          fail_post: 'true'
+
+  malformed-file:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Write malformed environment file
+        run: printf 'unterminated<<END\nvalue\n' >> "$GITHUB_ENV"
+      - name: Record processing result
+        if: always()
+        run: echo 'CHIMERA_COMPAT_OBSERVATION={"case":"malformed-file-cleanup","value":true}'
+
+  docker:
+    if: inputs.containers
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    container: ubuntu:24.04
+    services:
+      redis:
+        image: redis:7-alpine
+        options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 10
+    steps:
+      - name: Observe container shell and HOME
+        shell: sh
+        run: |
+          test -d "$HOME"
+          echo 'CHIMERA_COMPAT_OBSERVATION={"case":"docker-home","value":true}'
+
+  alpine:
+    if: inputs.containers
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    container: alpine:3.22
+    steps:
+      - name: Checkout pinned fixtures in Alpine
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Alpine Node lifecycle
+        uses: ./.github/actions/compat-lifecycle
+        with:
+          fail_post: alpine
+
+  artifacts-oidc:
+    if: inputs.live_services
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Prepare artifact
+        run: printf 'artifact fixture\n' > artifact.txt
+      - name: Upload artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: compatibility-artifact
+          path: artifact.txt
+      - name: Download artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: compatibility-artifact
+          path: downloaded
+      - name: Record artifact round trip and OIDC response
+        run: |
+          cmp artifact.txt downloaded/artifact.txt
+          python3 -c 'import json,os,urllib.request; req=urllib.request.Request(os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"]+"&audience=runner-compatibility",headers={"Authorization":"Bearer "+os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]}); response=json.load(urllib.request.urlopen(req)); print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"artifact-oidc","value":{"artifact":True,"oidc":bool(response.get("value"))}}))'

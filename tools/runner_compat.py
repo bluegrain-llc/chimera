@@ -1,0 +1,347 @@
+#!/usr/bin/env python3
+"""Collect and compare pinned GitHub runner compatibility workflow runs.
+
+Uses only Python's standard library and the authenticated GitHub CLI. Raw API
+responses and the original log archive stay beside the derived comparison.
+"""
+
+import argparse
+import difflib
+import io
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+import uuid
+import zipfile
+
+WORKFLOW = "runner-compatibility.yml"
+OFFICIAL_VERSION = "2.338.2"
+OFFICIAL_COMMIT = "d1eb12d4b115c301201de27d667284e1a80f2ab5"
+MARKER = "CHIMERA_COMPAT_OBSERVATION="
+SHA = re.compile(r"[0-9a-f]{40}\Z")
+# These are runner infrastructure steps, not workflow steps. Their original
+# names, conclusions, and logs remain in jobs.json and logs.zip.
+INFRASTRUCTURE_STEPS = {"Set up job", "Complete job", "Set up runner", "Cleanup"}
+REQUIRED_OBSERVATIONS = {
+    "suite", "expressions-hashes", "environment-files", "masking", "soft-failure", "needs",
+    "matrix-one", "matrix-two", "reusable-input", "reusable-output",
+    "malformed-file-cleanup",
+} | {f"lifecycle-{stage}-{failure}" for stage in ("pre", "main", "post") for failure in ("false", "true")}
+
+
+class CompatibilityError(Exception):
+    pass
+
+
+def gh_api(endpoint, payload=None, binary=False):
+    command = ["gh", "api", endpoint]
+    if payload is not None:
+        command += ["--method", "POST", "--input", "-"]
+    result = subprocess.run(
+        command, input=json.dumps(payload).encode() if payload is not None else None,
+        capture_output=True, check=False,
+    )
+    if result.returncode:
+        # Do not print request payloads or signed service URLs on failure.
+        raise CompatibilityError(f"GitHub request failed: {endpoint} (exit {result.returncode})")
+    if binary:
+        return result.stdout
+    return json.loads(result.stdout) if result.stdout.strip() else None
+
+
+def pages(endpoint, field):
+    values = []
+    page = 1
+    while True:
+        separator = "&" if "?" in endpoint else "?"
+        response = gh_api(f"{endpoint}{separator}per_page=100&page={page}")
+        batch = response[field] if field else response
+        values.extend(batch)
+        if len(batch) < 100:
+            return values
+        page += 1
+
+
+def write_json(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def read_observations(log_archive):
+    observations = {}
+    versions = set()
+    with zipfile.ZipFile(io.BytesIO(log_archive)) as archive:
+        for name in archive.namelist():
+            if not name.endswith(".txt"):
+                continue
+            for line in archive.read(name).decode("utf-8", errors="replace").splitlines():
+                match = re.search(r"Current runner version: ['\"]?([0-9.]+)", line)
+                if match:
+                    versions.add(match.group(1))
+                # A script echo in the setup log is not an observation. Fixtures
+                # print this marker as a complete line, after the log timestamp.
+                line = re.sub(r"^\d{4}-\d\d-\d\dT\S+\s+", "", line)
+                if not line.startswith(MARKER):
+                    continue
+                try:
+                    record = json.loads(line[len(MARKER):])
+                    key = record["case"]
+                    value = record["value"]
+                except (ValueError, KeyError, TypeError) as error:
+                    raise CompatibilityError(f"Malformed observation in {name}") from error
+                if not isinstance(key, str) or not key:
+                    raise CompatibilityError(f"Invalid observation identity in {name}")
+                # GitHub log archives may include the same line in a combined
+                # job log and its per-step log. Conflicting duplicates are errors.
+                if key in observations and observations[key] != value:
+                    raise CompatibilityError(f"Conflicting observations: {key}")
+                observations[key] = value
+    return observations, sorted(versions)
+
+
+def normalize_annotation(annotation):
+    return {key: annotation.get(key) for key in (
+        "path", "start_line", "end_line", "start_column", "end_column",
+        "annotation_level", "title", "message", "raw_details",
+    )}
+
+
+def collect(repo, run_id, output, engine, version, commit):
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    prefix = f"repos/{repo}"
+    run = gh_api(f"{prefix}/actions/runs/{run_id}")
+    if run["status"] != "completed":
+        raise CompatibilityError(f"Run {run_id} is still {run['status']}")
+    if run["head_sha"] != commit:
+        raise CompatibilityError("Run head differs from the pinned fixture/Chimera commit")
+    attempt = run["run_attempt"]
+    previous = output / "snapshot.json"
+    if previous.exists():
+        retained = json.loads(previous.read_text())
+        if (retained["repository"], retained["run_id"], retained["attempt"]) != (repo, run_id, attempt):
+            raise CompatibilityError("Evidence directory contains another run/attempt; use a new directory")
+    # Pin the attempt, so a concurrent rerun cannot mix observations.
+    jobs = pages(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/jobs", "jobs")
+    logs = gh_api(f"{prefix}/actions/runs/{run_id}/attempts/{attempt}/logs", binary=True)
+    (output / "logs.zip").write_bytes(logs)
+    write_json(output / "run.json", run)
+    write_json(output / "jobs.json", jobs)
+    observations, observed_versions = read_observations(logs)
+    annotations = {}
+    normalized_jobs = {}
+    for job in jobs:
+        if job["name"] in normalized_jobs:
+            raise CompatibilityError(f"Duplicate job name: {job['name']}")
+        steps = [
+            {"name": step["name"], "status": step["status"], "conclusion": step["conclusion"]}
+            for step in job.get("steps", []) if step["name"] not in INFRASTRUCTURE_STEPS
+        ]
+        check_id = job.get("check_run_url", "").rstrip("/").rsplit("/", 1)[-1]
+        raw_annotations = pages(f"{prefix}/check-runs/{check_id}/annotations", None) if check_id else []
+        annotations[job["name"]] = raw_annotations
+        normalized_jobs[job["name"]] = {
+            "status": job["status"], "conclusion": job["conclusion"], "steps": steps,
+            "annotations": sorted(
+                (normalize_annotation(x) for x in raw_annotations),
+                key=lambda x: json.dumps(x, sort_keys=True),
+            ),
+        }
+    write_json(output / "annotations.json", annotations)
+    if engine == "official" and observed_versions != [version]:
+        raise CompatibilityError(
+            f"Expected official runner {version}; observed versions: {observed_versions}"
+        )
+    snapshot = {
+        "schema": 1, "repository": repo, "fixture_sha": commit,
+        "engine": engine, "engine_version": version,
+        "reference_source": OFFICIAL_COMMIT if version == OFFICIAL_VERSION else None,
+        "observed_runner_versions": observed_versions,
+        "run_id": run_id, "attempt": attempt, "run_url": run["html_url"],
+        "conclusion": run["conclusion"], "jobs": normalized_jobs,
+        "observations": observations,
+    }
+    write_json(output / "snapshot.json", snapshot)
+    return snapshot
+
+
+def compare(official, chimera, output):
+    expected = json.loads(Path(official).read_text())
+    actual = json.loads(Path(chimera).read_text())
+    for snapshot, engine in [(expected, "official"), (actual, "chimera")]:
+        if snapshot.get("schema") != 1 or snapshot.get("engine") != engine:
+            raise CompatibilityError(f"Expected a schema 1 {engine} snapshot")
+    if expected["fixture_sha"] != actual["fixture_sha"] or expected["repository"] != actual["repository"]:
+        raise CompatibilityError("Snapshots must use identical fixture commits and repositories")
+    for snapshot in (expected, actual):
+        observations = snapshot.get("observations", {})
+        required = set(REQUIRED_OBSERVATIONS)
+        suite = observations.get("suite", {})
+        if not isinstance(suite, dict) or suite.get("fixture_sha") != snapshot["fixture_sha"]:
+            raise CompatibilityError("Fixture input observation does not match the pinned commit")
+        if suite.get("live_services"):
+            required.add("artifact-oidc")
+        if suite.get("containers"):
+            required |= {"docker-home", "lifecycle-pre-alpine", "lifecycle-main-alpine", "lifecycle-post-alpine"}
+        missing = required - observations.keys()
+        if missing:
+            raise CompatibilityError(f"Missing {snapshot['engine']} observations: {', '.join(sorted(missing))}")
+    if expected.get("observed_runner_versions") != [expected["engine_version"]]:
+        raise CompatibilityError("Official runner version was not verified from its setup log")
+    for name, conclusion in {"core": "success", "post-failure": "failure", "malformed-file": "failure"}.items():
+        if expected["jobs"].get(name, {}).get("conclusion") != conclusion:
+            raise CompatibilityError(f"Official fixture {name} did not reach its expected {conclusion} conclusion")
+    keys = ["conclusion", "jobs", "observations"]
+    left = {key: expected[key] for key in keys}
+    right = {key: actual[key] for key in keys}
+    diff = list(difflib.unified_diff(
+        json.dumps(left, sort_keys=True, indent=2).splitlines(),
+        json.dumps(right, sort_keys=True, indent=2).splitlines(),
+        fromfile="official", tofile="chimera", lineterm="",
+    ))
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "differences.diff").write_text("\n".join(diff) + ("\n" if diff else ""))
+    unvalidated = [
+        "Rendered summaries and deployment links require GitHub UI/service evidence.",
+        "Private shared actions, hooks, renewal faults, registration/JIT, GHES and Windows need dedicated provisioned environments.",
+        "Cache service selection, full matcher/masking/Docker coverage require additional fixtures.",
+        "Cancellation signal sequencing requires an externally cancelled run.",
+    ]
+    if not expected["observations"]["suite"].get("live_services"):
+        unvalidated.append("Artifacts and OIDC require the optional live-services suite.")
+    if not expected["observations"]["suite"].get("containers"):
+        unvalidated.append("Docker and Alpine require the optional containers suite.")
+    report = {
+        "equal": not diff, "official_run": expected["run_url"],
+        "chimera_run": actual["run_url"], "fixture_sha": expected["fixture_sha"],
+        "unvalidated": unvalidated,
+    }
+    write_json(output / "comparison.json", report)
+    return not diff
+
+
+def dispatch(repo, ref, sha, labels, engine, comparison_id, live_services, containers):
+    payload = {
+        "ref": ref, "inputs": {
+            "runner_labels": json.dumps(labels), "fixture_sha": sha,
+            "engine": engine, "comparison_id": comparison_id,
+            "live_services": str(live_services).lower(), "containers": str(containers).lower(),
+        },
+    }
+    gh_api(f"repos/{repo}/actions/workflows/{WORKFLOW}/dispatches", payload)
+
+
+def run_pair(args):
+    root = Path(args.output)
+    root.mkdir(parents=True, exist_ok=True)
+    state_path = root / "dispatch.json"
+    # Never repeat an uncertain dispatch. Retain identity before either write.
+    if state_path.exists():
+        state = json.loads(state_path.read_text())
+        options = {
+            "repository": args.repo, "ref": args.ref,
+            "official_version": args.official_version, "chimera_version": args.chimera_version,
+            "live_services": args.live_services, "containers": args.containers,
+            "official_labels": args.official_labels, "chimera_labels": args.chimera_labels,
+        }
+        if any(state[key] != value for key, value in options.items()):
+            raise CompatibilityError("Retained dispatch options differ; use its original options to resume")
+    else:
+        sha = gh_api(f"repos/{args.repo}/commits/{args.ref}")["sha"]
+        state = {
+            "repository": args.repo, "ref": args.ref, "sha": sha,
+            "comparison_id": uuid.uuid4().hex, "dispatches": {},
+            "official_version": args.official_version, "chimera_version": args.chimera_version,
+            "live_services": args.live_services, "containers": args.containers,
+            "official_labels": args.official_labels, "chimera_labels": args.chimera_labels,
+            "deadline": time.time() + args.timeout,
+        }
+        write_json(state_path, state)
+    for engine in ("official", "chimera"):
+        if engine not in state["dispatches"]:
+            # Confirm the branch/tag still names the pinned workflow before writing.
+            if gh_api(f"repos/{args.repo}/commits/{args.ref}")["sha"] != state["sha"]:
+                raise CompatibilityError("Workflow ref moved; use a new output directory for a new comparison")
+            state["dispatches"][engine] = "requested"
+            write_json(state_path, state)
+            dispatch(args.repo, args.ref, state["sha"], state[f"{engine}_labels"], engine,
+                     state["comparison_id"], state["live_services"], state["containers"])
+            state["dispatches"][engine] = "sent"
+            write_json(state_path, state)
+    snapshots = {}
+    while time.time() < state["deadline"]:
+        runs = pages(f"repos/{args.repo}/actions/workflows/{WORKFLOW}/runs?event=workflow_dispatch&head_sha={state['sha']}", "workflow_runs")
+        for engine in ("official", "chimera"):
+            title = f"Runner compatibility / {state['comparison_id']} / {engine}"
+            matches = [run for run in runs if run["display_title"] == title]
+            if len(matches) > 1:
+                raise CompatibilityError(f"Ambiguous dispatch for {engine}; inspect the retained comparison ID")
+            if matches and matches[0]["status"] == "completed" and engine not in snapshots:
+                run = matches[0]
+                snapshots[engine] = collect(args.repo, run["id"], root / engine, engine,
+                                            state[f"{engine}_version"], state["sha"])
+                print(f"Captured {engine}: {run['html_url']}", flush=True)
+        if len(snapshots) == 2:
+            return compare(root / "official/snapshot.json", root / "chimera/snapshot.json", root)
+        time.sleep(10)
+    raise CompatibilityError("Comparison deadline expired; inspect retained run IDs/dispatch identity before continuing")
+
+
+def labels(value):
+    parsed = json.loads(value)
+    if not isinstance(parsed, list) or not parsed or any(not isinstance(x, str) or not x for x in parsed):
+        raise argparse.ArgumentTypeError("Runner labels must be a nonempty JSON array of strings")
+    return parsed
+
+
+def full_sha(value):
+    if not SHA.fullmatch(value):
+        raise argparse.ArgumentTypeError("Expected a full lowercase commit SHA")
+    return value
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    run = commands.add_parser("run", help="Dispatch identical fixtures to two pre-provisioned runner pools")
+    run.add_argument("--repo", required=True)
+    run.add_argument("--ref", required=True, help="Branch or tag containing the fixture workflow")
+    run.add_argument("--official-labels", required=True, type=labels)
+    run.add_argument("--chimera-labels", required=True, type=labels)
+    run.add_argument("--official-version", default=OFFICIAL_VERSION)
+    run.add_argument("--chimera-version", required=True)
+    run.add_argument("--live-services", action="store_true")
+    run.add_argument("--containers", action="store_true")
+    run.add_argument("--timeout", type=int, default=1800)
+    run.add_argument("--output", required=True)
+    capture = commands.add_parser("collect", help="Retain raw evidence from an existing completed run")
+    capture.add_argument("--repo", required=True)
+    capture.add_argument("--run-id", required=True, type=int)
+    capture.add_argument("--engine", required=True, choices=["official", "chimera"])
+    capture.add_argument("--version", required=True)
+    capture.add_argument("--commit", required=True, type=full_sha)
+    capture.add_argument("--output", required=True)
+    comparison = commands.add_parser("compare", help="Compare retained snapshots without network access")
+    comparison.add_argument("--official", required=True)
+    comparison.add_argument("--chimera", required=True)
+    comparison.add_argument("--output", required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "run":
+            success = run_pair(args)
+        elif args.command == "collect":
+            collect(args.repo, args.run_id, args.output, args.engine, args.version, args.commit)
+            success = True
+        else:
+            success = compare(args.official, args.chimera, args.output)
+        return 0 if success else 1
+    except (CompatibilityError, OSError, ValueError, zipfile.BadZipFile) as error:
+        print(f"runner compatibility: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

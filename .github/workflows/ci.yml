@@ -37,6 +37,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt -- --check
 
+      - name: Test compatibility evidence collector
+        run: python3 -m unittest discover -s tools -p '*_test.py' -v
+
   test:
     name: Test
     runs-on: ubuntu-latest

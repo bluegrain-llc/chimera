@@ -9,6 +9,9 @@
 *.swo
 *~
 
+# Python validation tools
+__pycache__/
+
 # OS
 .DS_Store
 Thumbs.db
