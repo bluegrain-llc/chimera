@@ -105,7 +105,7 @@ GitHub owns matrix expansion and reusable-workflow scheduling.
 
 An equal comparison proves equality only for the captured observations. The
 following remain explicit validation gaps, tracked by the backlog and not
-silently counted as passed: private shared action downloads; rendered summaries
+silently counted as passed: rendered summaries
 and deployment URLs; complete problem-matcher behavior and encoded/regex masks;
 all Docker options and image health/pull/shell combinations; cache backends and
 service versions; external cancellation and signal timing; ownership renewal
@@ -124,5 +124,34 @@ resolved repository and full commit SHA; the complete resolution stays fixed for
 all stages in a job. HTTP tests cover the private-action contract, credential
 fallback, expired/denied credentials, redirects, retries, and cancellation; an
 execution test verifies a downloaded subpath action's pre/main/post, log masking,
-and secret-output filtering. These tests are separate from live private-repository
-validation, which requires equivalent repository access for both runner pools.
+and secret-output filtering.
+
+A separate private fixture verifies sharing between repositories without granting
+the workflow token access to the action repository. Its source action is pinned:
+
+https://github.com/bluegrain-llc/chimera-private-action-fixture/tree/94fa3eed4eccf615e15baac2b8e42a98b5704ee0
+
+The manual-only workflow and retained live runs require organization access:
+
+https://github.com/bluegrain-llc/chimera-private-runner-fixture/blob/c4abc397c3d29639edfe884663c2fe4612901170/.github/workflows/private-actions.yml
+
+https://github.com/bluegrain-llc/chimera-private-runner-fixture/actions/runs/46839932549
+
+https://github.com/bluegrain-llc/chimera-private-runner-fixture/actions/runs/46839936517
+
+These runs used official runner v2.338.2 and Chimera
+f4dc37376f5aac0390adcca69b4e3e3d8f595301 with empty action caches. Both workflow
+tokens received HTTP 404 for the source repository; both runners downloaded the
+shared private subpath action and produced identical pre/main/post state, step
+outputs, and downstream job outputs. The temporary fixture runners were removed
+after collection. To repeat, register dedicated pools in the workflow repository,
+dispatch private-actions.yml once per engine with the same comparison_id and
+the appropriate JSON runner_labels, and collect each completed run with the
+collect command above. Verify the six private-* observations, the pinned
+official version, fixture commit, and successful job conclusions. The core
+compare command still expects the full compatibility suite; this focused
+fixture does not claim equality for the rest of the backlog.
+The retained job records also expose a separate runtime/annotation gap: the
+official runner reports that this Node 20 action is forced to Node 24, while
+Chimera omits that warning. All private action observations and step conclusions
+match; the original annotation difference remains in the collected evidence.

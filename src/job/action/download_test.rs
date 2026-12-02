@@ -450,6 +450,48 @@ async fn launch_forwards_original_dependency_refs_for_policy_checks() {
 }
 
 #[tokio::test]
+async fn new_jobs_resolve_moving_refs_again_while_each_job_keeps_its_first_resolution() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let server = wiremock::MockServer::start().await;
+    let mut old = scoped_info(&server, "scoped");
+    old["resolved_sha"] = OLD_COMMIT.into();
+    let new = scoped_info(&server, "scoped");
+    let count = Arc::new(AtomicUsize::new(0));
+    let counter = count.clone();
+    wiremock::Mock::given(wiremock::matchers::method("POST"))
+        .respond_with(move |_: &wiremock::Request| {
+            let info = if counter.fetch_add(1, Ordering::SeqCst) == 0 {
+                old.clone()
+            } else {
+                new.clone()
+            };
+            wiremock::ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"actions": {"actions/checkout@v4": info}}))
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    let tmp = tempfile::tempdir().unwrap();
+    for commit in [OLD_COMMIT, NEW_COMMIT] {
+        std::fs::create_dir_all(tmp.path().join("canonical/private").join(commit)).unwrap();
+    }
+    for commit in [OLD_COMMIT, NEW_COMMIT] {
+        let job_cache = service_cache(&server, tmp.path().into());
+        for _ in 0..3 {
+            let dir = job_cache
+                .get_action(&remote("v4"), tmp.path(), "token")
+                .await
+                .unwrap();
+            assert_eq!(dir, tmp.path().join("canonical/private").join(commit));
+        }
+    }
+    assert_eq!(count.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn transport_errors_do_not_disclose_signed_urls() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
