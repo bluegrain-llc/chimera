@@ -32,11 +32,19 @@ pub struct JobManifest {
     pub environment: HashMap<String, String>,
     /// Keep the template tokens until finalization, when step outputs are available.
     pub job_outputs: Option<serde_json::Value>,
+    #[serde(default)]
+    pub actions_download_infos: Option<super::action::download_info::ActionDownloadInfoCollection>,
+    #[serde(default)]
+    pub actions_dependencies: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Plan {
+    #[serde(default)]
+    pub scope_identifier: String,
+    #[serde(default)]
+    pub plan_type: String,
     #[serde(default)]
     pub plan_id: String,
     #[serde(default)]
