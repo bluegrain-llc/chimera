@@ -5,7 +5,7 @@ https://github.com/bluegrain-llc/chimera/issues/22.
 The differential harness compares observations from identical workflow fixtures
 dispatched to two dedicated runner pools. It requires Python 3.10 or later and
 an authenticated GitHub CLI with permission to dispatch workflows and read
-runs, job logs, and check annotations. It adds no Python dependencies.
+runs, job logs, check annotations, and deployments. It adds no Python dependencies.
 
 Provision one pool with the official runner **v2.338.2**, disable automatic
 updates, and give it a unique label such as `compat-official-2.338.2`. The source
@@ -56,7 +56,10 @@ have a failure conclusion. The **comparison**, rather than a successful fixture
 conclusion, is the compatibility check.
 
 Each engine directory contains `run.json`, `jobs.json`, `annotations.json`, the
-unmodified `logs.zip`, and a derived `snapshot.json`. The top-level
+unmodified `logs.zip`, and a derived `snapshot.json`. Version 6 also retains
+`deployments.json` and `deployment-statuses.json`, and compares terminal
+deployment states and URLs from GitHub's service. Environment names include the
+comparison identity and engine so concurrent runs cannot overwrite this evidence. The top-level
 `comparison.json` links both runs and lists validation gaps;
 `differences.diff` shows mismatches. Missing required observations, malformed
 records, conflicting duplicates, wrong versions, and different fixture commits
@@ -139,8 +142,7 @@ GitHub owns matrix expansion and reusable-workflow scheduling.
 
 An equal comparison proves equality only for the captured observations. The
 following remain explicit validation gaps, tracked by the backlog and not
-silently counted as passed: rendered summaries
-and deployment URLs; complete problem-matcher behavior and encoded/regex masks;
+silently counted as passed: rendered summaries; complete problem-matcher behavior and encoded/regex masks;
 all Docker options and image health/pull/shell combinations; cache backends and
 service versions; external cancellation and signal timing; ownership renewal
 faults; runner-group/removal/ephemeral/JIT lifecycle; job/container hooks; and
@@ -220,3 +222,27 @@ cleanup is interrupted, the composite post fails, and a separate job-level clean
 still runs. Continue-on-error expressions are evaluated only for failures, in the
 appropriate job/composite input scope. Local tests also verify an expired deadline
 starts no further child handler and that cancellation cleanup is awaited.
+
+
+## Deployment URL finalization
+
+The job handoff's `actionsEnvironment` is preserved separately from environment
+variables. URLs are evaluated after post actions, using final step outputs,
+workflow environment values, and job status. Literal tokens stay literal;
+missing/null declarations are omitted, while expressions yielding an empty value
+send an empty URL. Invalid expressions or collection results fail finalization.
+Accepted URLs are sent as `environmentUrl` in the Run Service completion request.
+A URL matching the secret masker is omitted, and its diagnostic is masked.
+
+Version 6 checks literal, absent, renamed-output, empty, malformed, collection,
+masked, and post-action URL cases against actual GitHub deployment status records.
+The post fixture deliberately fails cleanup to verify final environment and job
+status. The collector requires terminal records for all eight cases and retains
+raw responses. It rejects missing or duplicate records; collection can be resumed
+if GitHub has not yet published a terminal status.
+
+The reference runner's finalizer leaves an original literal URL token in place
+when its value becomes masked during execution. Chimera deliberately omits that
+URL as well as secret-bearing expression results. This avoids publishing a
+masked value through completion; the unit suite covers both representations.
+The live masking fixture uses an expression token and synthetic test data.

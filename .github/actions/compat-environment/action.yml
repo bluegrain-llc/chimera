@@ -1,0 +1,7 @@
+name: Deployment URL finalization
+description: Verify cleanup updates are available to deployment URL evaluation
+runs:
+  using: node24
+  main: main.js
+  post: post.js
+  post-if: always()

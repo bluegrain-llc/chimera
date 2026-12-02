@@ -131,6 +131,7 @@ async fn complete_job_sends_conclusion_and_outputs() {
             super::JobConclusion::Succeeded,
             &serde_json::json!({}),
             &[],
+            None,
         )
         .await
         .unwrap();
@@ -297,6 +298,7 @@ async fn complete_job_retries_transient_failures() {
             super::JobConclusion::Succeeded,
             &serde_json::json!({}),
             &[],
+            None,
         )
         .await;
 
@@ -321,6 +323,7 @@ async fn complete_job_does_not_retry_client_errors() {
             super::JobConclusion::Failed,
             &serde_json::json!({}),
             &[],
+            None,
         )
         .await
         .context("completing job")
@@ -328,4 +331,34 @@ async fn complete_job_does_not_retry_client_errors() {
 
     assert!(err.is::<CompleteJobError>());
     assert!(format!("{err:#}").contains("400"));
+}
+
+#[tokio::test]
+async fn complete_job_publishes_environment_url_including_explicit_empty_string() {
+    let (server, tm) = setup().await;
+    let client = make_client(&server, tm, true);
+    for url in ["https://preview.example.invalid/release-42", ""] {
+        Mock::given(method("POST"))
+            .and(path("/completejob"))
+            .and(header("authorization", "Bearer test-job-token"))
+            .and(body_json(serde_json::json!({
+                "planId": "plan-1", "jobId": "job-1", "conclusion": "succeeded",
+                "outputs": {}, "stepResults": [], "environmentUrl": url,
+            })))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(1)
+            .mount(&server)
+            .await;
+        client
+            .complete_job(
+                "plan-1",
+                "job-1",
+                JobConclusion::Succeeded,
+                &serde_json::json!({}),
+                &[],
+                Some(url),
+            )
+            .await
+            .unwrap();
+    }
 }

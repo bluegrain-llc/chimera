@@ -261,5 +261,79 @@ class RecoveryTests(unittest.TestCase):
                 compat.run_pair(changed)
 
 
+class DeploymentTests(unittest.TestCase):
+    def test_version_six_requires_service_evidence_and_independent_reference_expectations(self):
+        import copy
+        expected, actual = snapshot("official"), snapshot("chimera")
+        for value in (expected, actual):
+            value["observations"].update({key: True for key in compat.REQUIRED_BY_VERSION[6]
+                                          if key not in value["observations"]})
+            value["observations"]["suite"]["version"] = 6
+            value["observations"]["deployment-results"] = compat.DEPLOYMENT_RESULTS.copy()
+            value["jobs"].update({"output-finalization-failure": {"conclusion": "failure"},
+                                  "expression-format-failure": {"conclusion": "failure"},
+                                  "hashes": {"conclusion": "success"}})
+            for mode in ("traversal", "broken", "unreadable"):
+                value["jobs"][f"hash-errors ({mode})"] = {"conclusion": "failure"}
+            for marker, order in compat.POST_ORDERS.items():
+                value["observations"]["post-cleanup-" + marker] = {
+                    "order": order, "state": marker, "stage": "pre" if marker == "pre-first" else "main"}
+            value["observations"]["post-results"] = compat.POST_JOB_RESULTS.copy()
+            for name, conclusion in compat.POST_JOB_RESULTS.items():
+                job = "post-" + {"ENV_FAILURE": "env-failure"}.get(name, name.lower().replace("_", "-"))
+                value["jobs"][job] = {"conclusion": conclusion}
+            value["deployments"] = copy.deepcopy(compat.DEPLOYMENT_EXPECTED)
+            for mode, result in compat.DEPLOYMENT_EXPECTED.items():
+                name = (f"deployment-values ({mode})" if mode in {
+                    "output", "empty", "malformed", "object", "masked"} else f"deployment-{mode}")
+                value["jobs"][name] = {"conclusion": result["state"]}
+        compare = ComparisonTests().compare
+        self.assertTrue(compare(expected, actual)[0])
+        actual["deployments"]["output"]["environment_url"] = "https://example.invalid/wrong"
+        self.assertFalse(compare(expected, actual)[0])
+        expected["deployments"]["output"]["environment_url"] = "https://example.invalid/wrong"
+        with self.assertRaisesRegex(compat.CompatibilityError, "Official deployment service"):
+            compare(expected, actual)
+        actual.pop("deployments")
+        with self.assertRaisesRegex(compat.CompatibilityError, "Missing chimera deployment service"):
+            compare(expected, actual)
+
+    @patch.object(compat, "pages")
+    def test_collects_only_owned_deployment_urls_and_retains_service_responses(self, pages):
+        identity = "c" * 32
+        prefix = f"chimera-compat-{identity}-official-"
+        records = [{"id": index, "environment": prefix + mode}
+                   for index, mode in enumerate(compat.DEPLOYMENT_EXPECTED)]
+        pages.side_effect = [records + [{"id": 99, "environment": "someone-else"}]] + [
+            [value] for value in compat.DEPLOYMENT_EXPECTED.values()]
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            actual = compat.collect_deployments("owner/repo", "a" * 40, "official", identity, output)
+            self.assertEqual(actual, compat.DEPLOYMENT_EXPECTED)
+            self.assertEqual(json.loads((output / "deployments.json").read_text()), records)
+            self.assertEqual(len(json.loads((output / "deployment-statuses.json").read_text())), 8)
+        self.assertEqual(pages.call_count, 9)
+
+    @patch.object(compat, "pages")
+    def test_missing_or_duplicate_or_unfinished_deployments_cannot_pass(self, pages):
+        identity = "c" * 32
+        record = {"id": 1, "environment": f"chimera-compat-{identity}-official-literal"}
+        for responses in [
+            [[]], [[record], [{"state": "queued"}]],
+            [[record, record], [compat.DEPLOYMENT_EXPECTED['literal']]],
+        ]:
+            pages.side_effect = responses
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaises(compat.CompatibilityError):
+                    compat.collect_deployments("owner/repo", "a" * 40, "official", identity, Path(directory))
+
+    @patch.object(compat, "pages")
+    def test_invalid_comparison_identity_is_rejected_before_reading_deployments(self, pages):
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(compat.CompatibilityError):
+                compat.collect_deployments("owner/repo", "a" * 40, "official", None, Path(directory))
+        pages.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

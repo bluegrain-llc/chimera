@@ -32,10 +32,20 @@ pub struct JobManifest {
     pub environment: HashMap<String, String>,
     /// Keep the template tokens until finalization, when step outputs are available.
     pub job_outputs: Option<serde_json::Value>,
+    /// Deployment metadata is independent from workflow environment variables.
+    pub actions_environment: Option<ActionsEnvironment>,
     #[serde(default)]
     pub actions_download_infos: Option<super::action::download_info::ActionDownloadInfoCollection>,
     #[serde(default)]
     pub actions_dependencies: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionsEnvironment {
+    pub name: String,
+    /// Preserve the server's template token until all steps and cleanup finish.
+    pub url: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Default, Deserialize)]

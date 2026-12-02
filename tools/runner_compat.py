@@ -61,6 +61,49 @@ REQUIRED_BY_VERSION[5] = REQUIRED_BY_VERSION[4] | {"post-results"} | {
 } | {"post-wait-timeout-one", "post-wait-timeout-two"}
 
 
+DEPLOYMENT_RESULTS = {"LITERAL": "success", "MISSING": "success", "VALUES": "failure", "POST": "failure"}
+DEPLOYMENT_EXPECTED = {
+    "literal": {"state": "success", "environment_url": "https://example.invalid/literal"},
+    "missing": {"state": "success", "environment_url": ""},
+    "output": {"state": "success", "environment_url": "https://example.invalid/release-42"},
+    "empty": {"state": "success", "environment_url": ""},
+    "malformed": {"state": "failure", "environment_url": ""},
+    "object": {"state": "failure", "environment_url": ""},
+    "masked": {"state": "success", "environment_url": ""},
+    "post": {"state": "failure", "environment_url": "https://example.invalid/post/failure"},
+}
+REQUIRED_BY_VERSION[6] = REQUIRED_BY_VERSION[5] | {"deployment-results"} | {
+    "deployment-" + mode for mode in DEPLOYMENT_EXPECTED
+}
+
+
+def collect_deployments(repo, commit, engine, comparison_id, output):
+    """Keep service evidence for environments unique to this comparison/engine."""
+    if not isinstance(comparison_id, str) or not re.fullmatch(r"[0-9a-f]{32}", comparison_id):
+        raise CompatibilityError("Invalid deployment comparison identity")
+    prefix = f"chimera-compat-{comparison_id}-{engine}-"
+    deployments = [deployment for deployment in pages(
+        f"repos/{repo}/deployments?sha={commit}", None
+    ) if deployment["environment"].startswith(prefix)]
+    write_json(output / "deployments.json", deployments)
+    statuses = {}
+    normalized = {}
+    for deployment in deployments:
+        mode = deployment["environment"][len(prefix):]
+        if mode not in DEPLOYMENT_EXPECTED or mode in normalized:
+            raise CompatibilityError("Unexpected or duplicate fixture deployment")
+        history = pages(f"repos/{repo}/deployments/{deployment['id']}/statuses", None)
+        statuses[str(deployment["id"])] = history
+        write_json(output / "deployment-statuses.json", statuses)
+        if not history or history[0]["state"] not in {"success", "failure", "error"}:
+            raise CompatibilityError(f"Deployment {mode} has no terminal status; collect again after publication")
+        normalized[mode] = {"state": history[0]["state"],
+                            "environment_url": history[0].get("environment_url") or ""}
+    if normalized.keys() != DEPLOYMENT_EXPECTED.keys():
+        raise CompatibilityError("Missing fixture deployment records; collect again after publication")
+    return normalized
+
+
 class CompatibilityError(Exception):
     pass
 
@@ -192,6 +235,10 @@ def collect(repo, run_id, output, engine, version, commit):
         "conclusion": run["conclusion"], "jobs": normalized_jobs,
         "observations": observations,
     }
+    suite = observations.get("suite", {})
+    if isinstance(suite, dict) and suite.get("version", 1) >= 6:
+        snapshot["deployments"] = collect_deployments(
+            repo, commit, engine, suite.get("comparison_id"), output)
     write_json(output / "snapshot.json", snapshot)
     return snapshot
 
@@ -212,6 +259,8 @@ def compare(official, chimera, output):
         version = suite.get("version", 1)
         if version not in REQUIRED_BY_VERSION:
             raise CompatibilityError(f"Unknown fixture suite version: {version}")
+        if version >= 6 and not isinstance(snapshot.get("deployments"), dict):
+            raise CompatibilityError(f"Missing {snapshot['engine']} deployment service evidence")
         required = set(REQUIRED_BY_VERSION[version])
         if suite.get("live_services"):
             required.add("artifact-oidc")
@@ -251,7 +300,19 @@ def compare(official, chimera, output):
             job = "post-" + {"ENV_FAILURE": "env-failure"}.get(name, name.lower().replace("_", "-"))
             if expected["jobs"].get(job, {}).get("conclusion") != conclusion:
                 raise CompatibilityError(f"Official {job} did not reach its expected {conclusion} conclusion")
+    if expected["observations"]["suite"].get("version", 1) >= 6:
+        if expected["deployments"] != DEPLOYMENT_EXPECTED:
+            raise CompatibilityError("Official deployment service results differ from expected URLs/states")
+        if expected["observations"]["deployment-results"] != DEPLOYMENT_RESULTS:
+            raise CompatibilityError("Official deployment finalization job results differ")
+        for mode, result in DEPLOYMENT_EXPECTED.items():
+            name = (f"deployment-values ({mode})" if mode in {
+                "output", "empty", "malformed", "object", "masked"} else f"deployment-{mode}")
+            if expected["jobs"].get(name, {}).get("conclusion") != result["state"]:
+                raise CompatibilityError(f"Official {name} did not reach its expected conclusion")
     keys = ["conclusion", "jobs", "observations"]
+    if expected["observations"]["suite"].get("version", 1) >= 6:
+        keys.append("deployments")
     left = {key: expected[key] for key in keys}
     right = {key: actual[key] for key in keys}
     diff = list(difflib.unified_diff(
@@ -263,11 +324,13 @@ def compare(official, chimera, output):
     output.mkdir(parents=True, exist_ok=True)
     (output / "differences.diff").write_text("\n".join(diff) + ("\n" if diff else ""))
     unvalidated = [
-        "Rendered summaries and deployment links require GitHub UI/service evidence.",
+        "Rendered summaries require GitHub UI/service evidence.",
         "Private shared actions, hooks, renewal faults, registration/JIT, GHES and Windows need dedicated provisioned environments.",
         "Cache service selection, full matcher/masking/Docker coverage require additional fixtures.",
         "Cancellation signal sequencing requires an externally cancelled run.",
     ]
+    if expected["observations"]["suite"].get("version", 1) < 6:
+        unvalidated.append("Deployment links require the version 6 service evidence fixture.")
     if not expected["observations"]["suite"].get("live_services"):
         unvalidated.append("Artifacts and OIDC require the optional live-services suite.")
     if not expected["observations"]["suite"].get("containers"):
