@@ -32,7 +32,7 @@ fn assembler_splits_a_frame_with_several_lines() {
     let lines = assembler.push(stdout(b"one\n\ntwo\nthr"));
 
     assert_eq!(lines, vec!["one", "", "two"]);
-    assert_eq!(assembler.finish(), vec!["thr"]);
+    assert_eq!(assembler.finish(), [Some("thr".into()), None]);
 }
 
 #[test]
@@ -73,5 +73,14 @@ fn assembler_finish_is_empty_after_complete_lines() {
 
     assembler.push(stdout(b"done\n"));
 
-    assert!(assembler.finish().is_empty());
+    assert_eq!(assembler.finish(), [None, None]);
+}
+
+#[test]
+fn assembler_finish_preserves_stream_identity_for_matcher_isolation() {
+    let mut assembler = LineAssembler::default();
+    assembler.push(stdout(b"out"));
+    assembler.push(stderr(b"err"));
+
+    assert_eq!(assembler.finish(), [Some("out".into()), Some("err".into())]);
 }

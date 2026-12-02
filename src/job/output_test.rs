@@ -8,6 +8,55 @@ use crate::job::execute::JobState;
 use crate::job::logs::{LogLine, LogSender};
 use crate::job::masker::SecretMasker;
 
+#[test]
+fn color_stripping_preserves_the_pinned_runner_regex_behavior() {
+    for (input, expected) in [
+        ("\u{1b}[31mwarning\u{1b}[0m", "\u{1b}[31mwarning\u{1b}[0m"),
+        ("3[31m", "3[31m"),
+        ("\u{1b}[0m 3[31mwarning", "\u{1b}[0m 3[31mwarning"),
+        ("\u{1b}[0m \0\x33\x33[31mwarning", "\u{1b}[0m warning"),
+    ] {
+        assert_eq!(super::strip_ansi(input), expected);
+    }
+}
+
+#[tokio::test]
+async fn streams_share_registrations_and_commands_but_not_multiline_captures() {
+    let (processor, _rx) = make_processor(false);
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(
+        file.path(),
+        r#"{"problemMatcher":[{"owner":"streams","pattern":[
+        {"regexp":"^HEAD$"},{"regexp":"^TAIL (.+)$","message":1}
+    ]}]}"#,
+    )
+    .unwrap();
+    let stdout = processor.fork_stream();
+    let stderr = processor.fork_stream();
+    stdout
+        .process_line(&format!("::add-matcher::{}", file.path().display()))
+        .await;
+    assert!(!processor.command_failed());
+    stdout.process_line("HEAD").await;
+    stderr.process_line("TAIL must not match").await;
+    assert!(processor.sender.issues().is_empty());
+    stdout.process_line("TAIL expected").await;
+    assert_eq!(processor.sender.issues()[0].message, "expected");
+
+    stdout.process_line("::stop-commands::stream-token").await;
+    stderr
+        .process_line("::set-output name=ignored::hidden")
+        .await;
+    stderr.process_line("::stream-token::").await;
+    stdout
+        .process_line("::set-output name=visible::shared")
+        .await;
+    let mut state = make_job_state();
+    processor.apply_to_job_state(&mut state).await;
+    assert_eq!(state.outputs["visible"], "shared");
+    assert!(!state.outputs.contains_key("ignored"));
+}
+
 fn make_processor(debug_enabled: bool) -> (OutputProcessor, tokio::sync::mpsc::Receiver<LogLine>) {
     build_processor(debug_enabled, CommandPolicy::default())
 }

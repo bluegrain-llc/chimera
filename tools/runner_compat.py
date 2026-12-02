@@ -319,7 +319,7 @@ def compare(official, chimera, output):
                 raise CompatibilityError(f"Official {name} did not reach its expected conclusion")
     if expected["observations"]["suite"].get("version", 1) >= 7:
         observations = expected["observations"]
-        if observations["command-values"] != {"LEGACY":"visible", "OBSERVED":"resumed", "IGNORED":""}:
+        if observations["command-values"] != {"LEGACY":"visible", "OBSERVED":"resumed", "IGNORED":"hidden", "LOCAL_IGNORED":"", "LOCAL_RESUMED":"visible"}:
             raise CompatibilityError("Official command values differ from expected output/stop behavior")
         if observations["command-opt-in"] != "allowed" or observations["command-results"] != COMMAND_RESULTS:
             raise CompatibilityError("Official command opt-in/job results differ from expected behavior")

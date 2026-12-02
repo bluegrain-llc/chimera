@@ -11,7 +11,13 @@ while ((line=Console.ReadLine())!=null) {
         var input=JObject.Parse(line);
         object? result=null;
         switch ((string?)input["op"]) {
-            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile"} };break;
+            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor"} };break;
+            case "outputColor": {
+                var regex=(Regex)typeof(GitHub.Runner.Worker.Handlers.OutputManager).GetField("_colorCodeRegex",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+                var text=(string)input["line"]!;
+                result=text.Contains("\u001b[")?regex.Replace(text,string.Empty):text;
+                break;
+            }
             case "casefold": {
                 var candidates=Enumerable.Range(0,65536).Where(value=>!char.IsSurrogate((char)value)).GroupBy(value=>char.ToLowerInvariant((char)value)).Where(group=>group.Count()>1);
                 var groups=new List<int[]>();

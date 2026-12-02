@@ -880,9 +880,10 @@ jobs:
       - name: Commands and annotation properties
         id: annotations
         run: python3 tests/compatibility/commands_probe.py annotations
-      - name: Pause commands across steps
+      - name: Pause and resume commands within a handler
+        id: pause
         run: python3 tests/compatibility/commands_probe.py pause
-      - name: Resume commands across steps
+      - name: Verify command suspension resets for a new handler
         id: resume
         run: python3 tests/compatibility/commands_probe.py resume
       - name: Register job matchers
@@ -900,6 +901,8 @@ jobs:
           LEGACY: ${{ steps.annotations.outputs.legacy }}
           OBSERVED: ${{ steps.resume.outputs.observed }}
           IGNORED: ${{ steps.resume.outputs.ignored }}
+          LOCAL_IGNORED: ${{ steps.pause.outputs.local_ignored }}
+          LOCAL_RESUMED: ${{ steps.pause.outputs.local_resumed }}
         run: python3 tests/compatibility/commands_probe.py values
 
   command-invalid:

@@ -162,7 +162,7 @@ async fn malformed_recognized_commands_fail_the_step_and_publish_errors() {
 }
 
 #[tokio::test]
-async fn stop_and_resume_state_survives_steps_while_job_state_remains_isolated() {
+async fn stop_state_is_handler_scoped_while_job_state_remains_isolated() {
     let env = TestEnv::setup().await;
     let mut manifest = manifest_with_steps(
         vec![
@@ -170,7 +170,7 @@ async fn stop_and_resume_state_survives_steps_while_job_state_remains_isolated()
             script_step(
                 "resume",
                 r#"
-          echo '::error::ignored command'
+          echo '::error::fresh step error command'
           echo '::set-output name=ignored::hidden'
           echo 'prefix ##[TOKEN-UNIQUE-FOR-TEST]resumed'
           echo '::set-output NAME=visible::value'
@@ -188,12 +188,11 @@ async fn stop_and_resume_state_survives_steps_while_job_state_remains_isolated()
         .unwrap();
     assert_eq!(result.conclusion, JobConclusion::Succeeded);
     assert_eq!(result.outputs["visible"], "value");
-    assert!(!result.outputs.contains_key("ignored"));
-    assert!(
-        result
-            .step_results
-            .iter()
-            .all(|step| step.annotations.is_empty())
+    assert_eq!(result.outputs["ignored"], "hidden");
+    assert!(result.step_results[0].annotations.is_empty());
+    assert_eq!(
+        result.step_results[1].annotations[0].message,
+        "fresh step error command"
     );
     let independent = manifest_with_steps(
         vec![script_step("next", "echo '::error::new job'")],

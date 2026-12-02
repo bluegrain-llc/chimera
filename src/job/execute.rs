@@ -559,8 +559,8 @@ pub async fn run_process(
         OutputProcessor::for_job(log_sender.clone(), job_state, CommandPolicy::from_env(env));
 
     // The official runner parses workflow commands on both streams.
-    let stdout_task = spawn_output_reader(stdout, processor.clone());
-    let stderr_task = spawn_output_reader(stderr, processor.clone());
+    let stdout_task = spawn_output_reader(stdout, processor.fork_stream());
+    let stderr_task = spawn_output_reader(stderr, processor.fork_stream());
 
     let timed_wait = async {
         let status = child.wait().await.context("waiting for child process")?;

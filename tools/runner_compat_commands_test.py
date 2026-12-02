@@ -14,8 +14,10 @@ def snapshot():
         jobs[f"command-invalid ({mode})"]={"conclusion":"failure","annotations":[
             {"annotation_level":"failure","message":"Unable to process command 'x' successfully."},
             {"annotation_level":"failure","message":"detail"}]}
+    jobs["command-invalid (output)"]["annotations"].append({
+        "annotation_level":"warning", "message":"The `set-output` command is deprecated and will be disabled soon."})
     return {"jobs":jobs,"observations":{
-        "command-values":{"LEGACY":"visible","OBSERVED":"resumed","IGNORED":""},
+        "command-values":{"LEGACY":"visible","OBSERVED":"resumed","IGNORED":"hidden", "LOCAL_IGNORED":"", "LOCAL_RESUMED":"visible"},
         "command-opt-in":"allowed","command-results":copy.deepcopy(commands.EXPECTED_RESULTS),
         **{"command-node-"+stage:True for stage in ("pre","main","post")}}}
 
@@ -64,4 +66,17 @@ class CommandAcceptanceTests(unittest.TestCase):
         value = snapshot()
         value["observations"]["command-node-post"] = False
         with self.assertRaisesRegex(commands.CommandValidationError,"stage observation"):
+            commands.validate(value)
+
+    def test_invalid_output_preserves_deprecation_before_validation(self):
+        value = snapshot()
+        value["jobs"]["command-invalid (output)"]["annotations"].pop()
+        with self.assertRaisesRegex(commands.CommandValidationError,"deprecation diagnostics"):
+            commands.validate(value)
+
+    def test_unexpected_warning_is_rejected_for_invalid_commands(self):
+        value = snapshot()
+        value["jobs"]["command-invalid (echo)"]["annotations"].append({
+            "annotation_level":"warning", "message":"unexpected warning"})
+        with self.assertRaisesRegex(commands.CommandValidationError,"deprecation diagnostics"):
             commands.validate(value)

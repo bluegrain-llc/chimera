@@ -22,7 +22,7 @@ def control_annotations():
     add("multiline first", "warning", 12)
     add("multiline second", "warning", 13)
     add("single matcher warning", "warning", 3, 2)
-    add("ansi matcher warning", "warning", 5, 4)
+    add("fresh step error command", "failure", 10)
     add("nested multiline warning", "warning", 14)
     add("nested single warning", "warning", 3, 2, path=B_FILE)
     for stage in ("pre", "main", "post"):
@@ -36,7 +36,7 @@ def control_annotations():
 def validate(snapshot):
     jobs = snapshot["jobs"]
     observations = snapshot["observations"]
-    if observations["command-values"] != {"LEGACY":"visible", "OBSERVED":"resumed", "IGNORED":""}:
+    if observations["command-values"] != {"LEGACY":"visible", "OBSERVED":"resumed", "IGNORED":"hidden", "LOCAL_IGNORED":"", "LOCAL_RESUMED":"visible"}:
         raise CommandValidationError("Command output/stop/resume values differ from independent expectations")
     if observations["command-opt-in"] != "allowed" or observations["command-results"] != EXPECTED_RESULTS:
         raise CommandValidationError("Command opt-in or job results differ from independent expectations")
@@ -72,7 +72,14 @@ def validate(snapshot):
     for mode in ("output", "echo", "file", "pattern", "insecure"):
         job = jobs[f"command-invalid ({mode})"]
         annotations = job["annotations"]
-        if job["conclusion"] != "failure" or len(annotations) != 2 or any(a["annotation_level"] != "failure" for a in annotations):
+        # SetOutputCommandExtension reports deprecation before validating name.
+        warnings = [a for a in annotations if a["annotation_level"] == "warning"]
+        failures = [a for a in annotations if a["annotation_level"] == "failure"]
+        expected_warnings = 1 if mode == "output" else 0
+        if (len(warnings) != expected_warnings or
+                any(not a["message"].startswith("The `set-output` command is deprecated") for a in warnings)):
+            raise CommandValidationError(f"Malformed command deprecation diagnostics differ: {mode}")
+        if job["conclusion"] != "failure" or len(failures) != 2 or len(annotations) != 2 + expected_warnings:
             raise CommandValidationError(f"Malformed command result/annotations differ: {mode}")
         if sum(a["message"].startswith("Unable to process command '") for a in annotations) != 1:
             raise CommandValidationError(f"Malformed command primary diagnostic missing: {mode}")

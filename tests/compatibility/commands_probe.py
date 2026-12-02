@@ -18,8 +18,13 @@ if mode == 'annotations':
     print('::echo::off')
 elif mode == 'pause':
     print('::stop-commands::fixture-stop-token-8')
+    print('::error::ignored within paused handler')
+    print('::set-output name=local_ignored::hidden')
+    print('prefix ##[FIXTURE-STOP-TOKEN-8]')
+    print('::set-output name=local_resumed::visible')
+    print('::stop-commands::fixture-stop-token-8')
 elif mode == 'resume':
-    print('::error::ignored while paused')
+    print(f'::error file={FILE},line=10::fresh step error command')
     print('::set-output name=ignored::hidden')
     print('prefix ##[FIXTURE-STOP-TOKEN-8]')
     print('::set-output name=observed::resumed')
@@ -56,7 +61,7 @@ elif mode == 'opt-in':
     print('::set-env name=COMPAT_LEGACY_ENV::allowed')
     print('::set-env name=NODE_OPTIONS::--trace-warnings')
 elif mode == 'values':
-    print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'command-values','value':{key:os.environ[key] for key in ['LEGACY','OBSERVED','IGNORED']}}))
+    print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'command-values','value':{key:os.environ[key] for key in ['LEGACY','OBSERVED','IGNORED','LOCAL_IGNORED','LOCAL_RESUMED']}}))
 elif mode == 'opt-in-value':
     print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'command-opt-in','value':os.environ.get('COMPAT_LEGACY_ENV')}))
 else:

@@ -1,5 +1,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use crate::job::commands::{
     ALLOW_UNSECURE_COMMANDS_ENV, ALLOW_UNSECURE_STOP_TOKENS_ENV, CommandPolicy, WorkflowCommand,
@@ -19,12 +20,11 @@ pub struct OutputCommands {
 
 #[derive(Default)]
 struct CommandState {
-    stop_token: Option<String>,
     matchers: MatcherRegistry,
 }
 
-/// Per-process buffers and matcher capture state; command registration and stop
-/// state are shared by every process in the job, including nested actions.
+/// Command suspension and buffers belong to one handler, shared by its streams.
+/// Matcher registration belongs to the job; matcher capture state is local.
 #[derive(Clone)]
 pub struct OutputProcessor {
     sender: LogSender,
@@ -34,7 +34,9 @@ pub struct OutputProcessor {
     output_buf: Arc<tokio::sync::Mutex<Vec<(String, String)>>>,
     state_buf: Arc<tokio::sync::Mutex<Vec<(String, String)>>>,
     commands: OutputCommands,
+    stop_token: Arc<Mutex<Option<String>>>,
     matcher_set: Arc<Mutex<MatcherSet>>,
+    matcher_timeout: Duration,
     issue_context: IssueContext,
     server_url: String,
     command_failed: Arc<AtomicBool>,
@@ -65,7 +67,9 @@ impl OutputProcessor {
             debug_enabled,
             policy,
             commands,
+            stop_token: Default::default(),
             matcher_set,
+            matcher_timeout: Duration::from_secs(1),
             env_buf: Default::default(),
             path_buf: Default::default(),
             output_buf: Default::default(),
@@ -94,6 +98,7 @@ impl OutputProcessor {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .set_timeout(job.matcher_timeout);
+        processor.matcher_timeout = job.matcher_timeout;
         processor.issue_context = job.issue_context.clone();
         processor.server_url = job
             .context_data
@@ -108,6 +113,23 @@ impl OutputProcessor {
         processor
     }
 
+    pub fn fork_stream(&self) -> Self {
+        let mut stream = self.clone();
+        stream.matcher_set = self
+            .commands
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .matchers
+            .subscribe();
+        stream
+            .matcher_set
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .set_timeout(self.matcher_timeout);
+        stream
+    }
+
     pub fn command_failed(&self) -> bool {
         self.command_failed.load(Ordering::Relaxed)
     }
@@ -115,19 +137,16 @@ impl OutputProcessor {
     pub async fn process_line(&self, line: &str) {
         let serial = self.commands.serial.lock().await;
         let stopped = self
-            .commands
-            .state
+            .stop_token
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .stop_token
             .clone();
         if let Some(token) = stopped {
             if resumes_commands(line, &token) {
-                self.commands
-                    .state
+                *self
+                    .stop_token
                     .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .stop_token = None;
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
                 self.sender.send(line.to_string()).await;
                 return;
             }
@@ -332,11 +351,10 @@ impl OutputProcessor {
         if token.encode_utf16().count() > 6 {
             self.masks.add(&token);
         }
-        self.commands
-            .state
+        *self
+            .stop_token
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .stop_token = Some(token);
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(token);
         self.sender.send(line.to_string()).await;
     }
 
@@ -383,24 +401,20 @@ impl OutputProcessor {
 }
 
 fn strip_ansi(line: &str) -> String {
-    let mut result = String::new();
-    let mut chars = line.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character == '\u{1b}' && chars.peek() == Some(&'[') {
-            chars.next();
-            while chars
-                .peek()
-                .is_some_and(|character| character.is_ascii_digit() || *character == ';')
-            {
-                chars.next();
-            }
-            if chars.peek() == Some(&'m') {
-                chars.next();
-            }
-        } else {
-            result.push(character);
-        }
+    // v2.338.2 checks for ESC[ but its regex \x0033\[ matches NUL + "33[".
+    // Preserve that observable behavior until the pinned reference changes.
+    if !line.contains("\u{1b}[") {
+        return line.to_owned();
     }
+    let mut result = String::new();
+    let mut remaining = line;
+    while let Some(index) = remaining.find("\0\x33\x33[") {
+        result.push_str(&remaining[..index]);
+        remaining = &remaining[index + 4..];
+        remaining = remaining.trim_start_matches(|ch: char| ch.is_ascii_digit() || ch == ';');
+        remaining = remaining.strip_prefix('m').unwrap_or(remaining);
+    }
+    result.push_str(remaining);
     result
 }
 
