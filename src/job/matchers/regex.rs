@@ -17,17 +17,28 @@ struct CaptureGroup {
     backend: usize,
     name: Option<String>,
     position: usize,
+    balance: Option<String>,
 }
 
 impl PatternRegex {
     pub fn new(pattern: &str) -> Result<Self> {
-        let (pattern, layout, capture_count) = Translator::new(pattern).translate()?;
-        let mut backend_slots = vec![0; capture_count];
+        let Translation {
+            pattern,
+            layout,
+            captures,
+        } = Translator::new(pattern).translate()?;
+        let mut backend_slots = vec![super::engine::GroupAction::default(); captures.len()];
         let mut slots = BTreeMap::new();
         for (slot, (name, captures)) in layout.iter().enumerate() {
             slots.insert(name.clone(), slot);
             for capture in captures {
-                backend_slots[capture.backend] = slot;
+                backend_slots[capture.backend].capture = Some(slot);
+            }
+        }
+        for capture in &captures {
+            if let Some(name) = &capture.balance {
+                let groups = find_capture(&layout, name).context("undefined balancing capture")?;
+                backend_slots[capture.backend].balance = backend_slots[groups[0].backend].capture;
             }
         }
         let regex = super::engine::Engine::new(&pattern, &backend_slots, layout.len())?;
@@ -116,6 +127,12 @@ enum Part {
     Conditional(String),
 }
 
+struct Translation {
+    pattern: String,
+    layout: BTreeMap<String, Vec<CaptureGroup>>,
+    captures: Vec<CaptureGroup>,
+}
+
 struct Translator {
     chars: Vec<char>,
     cursor: usize,
@@ -135,6 +152,7 @@ impl Translator {
                 backend: 0,
                 name: Some("0".into()),
                 position: 0,
+                balance: None,
             }],
             options: Options::default(),
             scopes: Vec::new(),
@@ -164,7 +182,7 @@ impl Translator {
         self.chars.get(self.cursor).copied()
     }
 
-    fn translate(mut self) -> Result<(String, BTreeMap<String, Vec<CaptureGroup>>, usize)> {
+    fn translate(mut self) -> Result<Translation> {
         while self.cursor < self.chars.len() {
             let character = self.take()?;
             match character {
@@ -229,13 +247,20 @@ impl Translator {
                 }
             }
         }
-        Ok((output, layout, self.captures.len()))
+        Ok(Translation {
+            pattern: output,
+            layout,
+            captures: self.captures,
+        })
     }
 
     fn capture_layout(&self) -> Result<BTreeMap<String, Vec<CaptureGroup>>> {
         let mut layout: BTreeMap<String, Vec<CaptureGroup>> = BTreeMap::new();
         let mut unnamed = 1;
         for capture in &self.captures {
+            if capture.balance.is_some() && capture.name.is_none() {
+                continue;
+            }
             let number = match &capture.name {
                 None => {
                     let number = unnamed;
@@ -245,7 +270,7 @@ impl Translator {
                 Some(name) if name.chars().all(|character| character.is_ascii_digit()) => {
                     let number = name.parse::<usize>().context("invalid capture number")?;
                     ensure!(
-                        number > 0 || capture.backend == 0,
+                        (number > 0 || capture.backend == 0) && number <= i32::MAX as usize,
                         "capture zero cannot be redefined"
                     );
                     number.to_string()
@@ -351,19 +376,18 @@ impl Translator {
                 }
             }
         }
+        let balance = if let Some((destination, source)) =
+            name.as_deref().and_then(|name| name.split_once('-'))
+        {
+            validate_name(source)?;
+            let source = source.to_string();
+            name = (!destination.is_empty()).then(|| destination.to_string());
+            Some(source)
+        } else {
+            None
+        };
         if let Some(name) = &name {
-            ensure!(
-                !name.is_empty()
-                    && name
-                        .chars()
-                        .all(|character| character.is_alphanumeric() || character == '_'),
-                "invalid matcher capture name"
-            );
-            ensure!(
-                !name.starts_with(|character: char| character.is_ascii_digit())
-                    || name.chars().all(|character| character.is_ascii_digit()),
-                "invalid matcher capture name"
-            );
+            validate_name(name)?;
         }
         if capture {
             let index = self.captures.len();
@@ -371,6 +395,7 @@ impl Translator {
                 backend: index,
                 name,
                 position,
+                balance,
             });
             self.text("(");
         } else {
@@ -461,27 +486,7 @@ impl Translator {
             'p' | 'P' if self.peek() == Some('{') => {
                 self.cursor += 1;
                 let category = self.until('}')?;
-                match category.as_str() {
-                    "Lu" | "Ll" | "Lt" if self.options.ignore_case => {
-                        if escape == 'p' {
-                            "[\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                        } else {
-                            "[^\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                        }
-                    }
-                    "Cs" => format!(
-                        "[{}\\x{{f0000}}-\\x{{f07ff}}]",
-                        if escape == 'P' { "^" } else { "" }
-                    ),
-                    "Co" => {
-                        if escape == 'p' {
-                            "[\\p{Co}--[\\x{f0000}-\\x{f07ff}]]".into()
-                        } else {
-                            "[\\P{Co}\\x{f0000}-\\x{f07ff}]".into()
-                        }
-                    }
-                    _ => format!("\\{escape}{{{category}}}"),
-                }
+                self.property(&category, escape == 'P')?
             }
             '0'..='7' => self.octal(&escape.to_string()).0,
             'A' | 'Z' | 'z' | 'G' | 'a' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' => {
@@ -489,6 +494,53 @@ impl Translator {
             }
             character if character.is_ascii_alphanumeric() => self.literal(character),
             character => format!("\\{character}"),
+        })
+    }
+
+    fn property(&self, name: &str, negative: bool) -> Result<String> {
+        if let Some((_, ranges)) = super::unicode_blocks::PROPERTIES
+            .iter()
+            .find(|(property, _)| *property == name)
+        {
+            let mut contents = String::new();
+            for (start, end) in *ranges {
+                contents.push_str(&unit_range(*start, (end - 1) as u16)?);
+            }
+            return self.fold_set(format!("[{}{contents}]", if negative { "^" } else { "" }));
+        }
+        ensure!(
+            super::unicode_blocks::CATEGORIES.contains(&name)
+                && name != "__InternalRegexIgnoreCase__",
+            "unknown matcher Unicode property"
+        );
+        let prefix = if negative { "P" } else { "p" };
+        Ok(match name {
+            "Lu" | "Ll" | "Lt" if self.options.ignore_case => {
+                if negative {
+                    "[^\\p{Lu}\\p{Ll}\\p{Lt}]".into()
+                } else {
+                    "[\\p{Lu}\\p{Ll}\\p{Lt}]".into()
+                }
+            }
+            "__InternalRegexIgnoreCase__" => {
+                if negative {
+                    "[^\\p{Lu}\\p{Ll}\\p{Lt}]".into()
+                } else {
+                    "[\\p{Lu}\\p{Ll}\\p{Lt}]".into()
+                }
+            }
+            "Cs" => format!(
+                "[{}\\x{{f0000}}-\\x{{f07ff}}]",
+                if negative { "^" } else { "" }
+            ),
+            "Co" => {
+                if negative {
+                    "[\\P{Co}\\x{f0000}-\\x{f07ff}]".into()
+                } else {
+                    "[\\p{Co}--[\\x{f0000}-\\x{f07ff}]]".into()
+                }
+            }
+            _ => format!("\\{prefix}{{{name}}}"),
         })
     }
 
@@ -677,15 +729,7 @@ impl Translator {
     }
 
     fn range(&self, start: u16, end: u16) -> Result<String> {
-        ensure!(start <= end, "reversed matcher character range");
-        let mut result = String::new();
-        for (low, high) in [(0, 0xd7ff), (0xd800, 0xdfff), (0xe000, 0xffff)] {
-            let low = start.max(low);
-            let high = end.min(high);
-            if low <= high {
-                result.push_str(&format!("{}-{}", escaped_unit(low), escaped_unit(high)));
-            }
-        }
+        let mut result = unit_range(start, end)?;
         if self.options.ignore_case {
             for group in case_folding::EQUIVALENTS {
                 if group.iter().any(|unit| (start..=end).contains(unit)) {
@@ -706,7 +750,7 @@ impl Translator {
         let mut contents = String::new();
         if self.peek() == Some(']') {
             self.cursor += 1;
-            if negative && self.peek() != Some(']') {
+            if negative {
                 return Ok("[\\x{0}-\\x{10ffff}]".into());
             }
             contents.push_str("\\]");
@@ -748,9 +792,55 @@ impl Translator {
     }
 }
 
+fn validate_name(name: &str) -> Result<()> {
+    ensure!(
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|character| character.is_alphanumeric() || character == '_'),
+        "invalid matcher capture name"
+    );
+    ensure!(
+        !name.starts_with(|character: char| character.is_ascii_digit())
+            || name.chars().all(|character| character.is_ascii_digit()),
+        "invalid matcher capture name"
+    );
+    if name.chars().all(|character| character.is_ascii_digit()) {
+        let _: i32 = name.parse().context("invalid capture number")?;
+    }
+    Ok(())
+}
+
+fn find_capture<'a>(
+    layout: &'a BTreeMap<String, Vec<CaptureGroup>>,
+    name: &str,
+) -> Option<&'a Vec<CaptureGroup>> {
+    if name.chars().all(|character| character.is_ascii_digit()) {
+        return layout.get(&name.parse::<u32>().ok()?.to_string());
+    }
+    layout.values().find(|groups| {
+        groups
+            .iter()
+            .any(|group| group.name.as_deref() == Some(name))
+    })
+}
+
 enum ClassAtom {
     Units(Vec<u16>),
     Set(String),
+}
+
+fn unit_range(start: u16, end: u16) -> Result<String> {
+    ensure!(start <= end, "reversed matcher character range");
+    let mut result = String::new();
+    for (low, high) in [(0, 0xd7ff), (0xd800, 0xdfff), (0xe000, 0xffff)] {
+        let low = start.max(low);
+        let high = end.min(high);
+        if low <= high {
+            result.push_str(&format!("{}-{}", escaped_unit(low), escaped_unit(high)));
+        }
+    }
+    Ok(result)
 }
 
 fn escaped_unit(unit: u16) -> String {

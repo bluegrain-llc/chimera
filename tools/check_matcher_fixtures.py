@@ -30,8 +30,10 @@ def check_fixtures(command):
     version = invoke(command, [{"op": "version"}])[0]["result"]
     if version["runtime"] != ".NET 8.0.33" or "Version=2.338.2.0" not in version["worker"]:
         raise RuntimeError(f"Expected runner v2.338.2 and its .NET 8.0.33 runtime: {version}")
+    if version.get("probeVersion") != 2:
+        raise RuntimeError("Native probe capabilities were not verified")
     counts = {}
-    for kind in ["regex", "config", "timeout"]:
+    for kind in ["regex", "config", "timeout", "file"]:
         path = ROOT / "tests/fixtures" / f"matcher_{kind}_native.json"
         fixture = json.loads(path.read_text())
         requests = []
@@ -40,6 +42,8 @@ def check_fixtures(command):
                 requests.append({"op": "regex", "pattern": case["pattern"], "line": case["line"]})
             elif kind == "config":
                 requests.append({"op": "matcher", "config": case["config"], "lines": ["abc"]})
+            elif kind == "file":
+                requests.append({"op": "configFile", "bytes": case["bytes"]})
             else:
                 requests.append({"op": "timespan", "value": case["value"]})
         responses = invoke(command, requests)
@@ -62,7 +66,21 @@ def check_fixtures(command):
     actual = [[int(number) for number in group.split(",")] for group in re.findall(r"^\s*&\[([0-9, ]+)\],$", source, re.M)]
     if actual != folded["result"]:
         raise RuntimeError("Native case equivalence table changed")
-    return {"source": SOURCE, **version, "cases": counts, "case_equivalence_groups": len(actual)}
+    properties = invoke(command, [{"op": "blocks"}])[0]
+    if not properties["ok"]:
+        raise RuntimeError(f"Unable to export Unicode properties: {properties}")
+    source = re.sub(r"\s+", "", (ROOT / "src/job/matchers/unicode_blocks.rs").read_text())
+    recorded = {name: [(int(start), int(end)) for start, end in re.findall(r"\((\d+),(\d+)\)", ranges)]
+                for name, ranges in re.findall(r'\("([^"]+)",&\[(.*?)\],?\)', source)}
+    for row in properties["result"]:
+        units = row["units"]
+        ranges = [(units[index], units[index + 1] if index + 1 < len(units) else 65536)
+                  for index in range(0, len(units), 2)]
+        if recorded.get(row["name"]) != ranges:
+            raise RuntimeError(f"Native property ranges changed: {row['name']}")
+    if len(recorded) != len(properties["result"]):
+        raise RuntimeError("Native property set changed")
+    return {"source": SOURCE, **version, "cases": counts, "case_equivalence_groups": len(actual), "unicode_properties": len(recorded)}
 
 
 def main():

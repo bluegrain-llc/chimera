@@ -11,7 +11,7 @@ while ((line=Console.ReadLine())!=null) {
         var input=JObject.Parse(line);
         object? result=null;
         switch ((string?)input["op"]) {
-            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName };break;
+            case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile"} };break;
             case "casefold": {
                 var candidates=Enumerable.Range(0,65536).Where(value=>!char.IsSurrogate((char)value)).GroupBy(value=>char.ToLowerInvariant((char)value)).Where(group=>group.Count()>1);
                 var groups=new List<int[]>();
@@ -25,6 +25,24 @@ while ((line=Console.ReadLine())!=null) {
                     }
                 }
                 result=groups;break;
+            }
+            case "blocks": {
+                var type=typeof(Regex).Assembly.GetType("System.Text.RegularExpressions.RegexCharClass")!;
+                var table=(string[][])type.GetField("s_propTable",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+                result=table.Select(row=>new {name=row[0],units=row[1].Select(character=>(int)character).ToArray()}).ToArray();break;
+            }
+            case "configFile": {
+                var path=Path.GetTempFileName();
+                try {
+                    File.WriteAllBytes(path,Convert.FromBase64String((string)input["bytes"]!));
+                    var config=GitHub.Runner.Sdk.IOUtil.LoadObject<IssueMatchersConfig>(path);
+                    config?.Validate();result=config?.Matchers.Select(matcher=>matcher.Owner).ToArray();
+                } finally { File.Delete(path); }
+                break;
+            }
+            case "configText": {
+                var config=JsonConvert.DeserializeObject<IssueMatchersConfig>((string)input["text"]!);
+                config?.Validate();result=config?.Matchers.Select(matcher=>matcher.Owner).ToArray();break;
             }
             case "timespan": {
                 var success=TimeSpan.TryParse((string?)input["value"],System.Globalization.CultureInfo.InvariantCulture,out var value);
@@ -49,6 +67,7 @@ while ((line=Console.ReadLine())!=null) {
                     result=new { name=command.Command.ToLowerInvariant(),data=command.Data,properties=command.Properties };
                 break;
             }
+            default: throw new InvalidOperationException("Unknown matcher probe operation");
         }
         Console.WriteLine(JsonConvert.SerializeObject(new {ok=true,result}));
     } catch(Exception error) {Console.WriteLine(JsonConvert.SerializeObject(new {ok=false,error=error.GetType().Name,message=error.Message}));}

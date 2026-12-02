@@ -1,0 +1,8 @@
+name: Compatibility commands lifecycle
+description: Emit synthetic command and matcher diagnostics in every Node action stage
+runs:
+  using: node24
+  pre: pre.cjs
+  main: index.cjs
+  post: post.cjs
+  post-if: always()

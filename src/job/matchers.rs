@@ -2,6 +2,7 @@ mod config;
 mod engine;
 mod regex;
 pub(crate) mod timeout;
+mod unicode_blocks;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};

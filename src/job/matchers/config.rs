@@ -1,3 +1,5 @@
+mod json;
+
 use std::fmt;
 use std::path::Path;
 
@@ -62,7 +64,8 @@ impl<'de> Deserialize<'de> for ConfigValue {
 pub(super) fn load<T: serde::de::DeserializeOwned>(file: &Path) -> Result<Option<T>> {
     let bytes =
         std::fs::read(file).with_context(|| format!("reading matcher file {}", file.display()))?;
-    let ConfigValue(mut value) = serde_json::from_slice(&bytes)?;
+    let text = json::normalize(&bytes)?;
+    let ConfigValue(mut value) = serde_json::from_str(&text)?;
     normalize(&mut value, Contract::File)?;
     Ok(serde_json::from_value(value)?)
 }

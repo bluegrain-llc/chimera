@@ -1,0 +1,13 @@
+name: Compatibility nested matcher commands
+description: Check shared registry changes and isolated multiline state
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        printf 'COMPAT_FILE tests/compatibility/data/a.txt\nCOMPAT_LINE 14: nested multiline warning\n'
+        echo '::remove-matcher OWNER=COMPAT-MULTILINE::'
+    - shell: bash
+      run: |
+        printf 'COMPAT_FILE tests/compatibility/data/a.txt\nCOMPAT_LINE 15: removed multiline warning\n'
+        echo 'COMPAT_SINGLE tests/compatibility/data/b.txt:3:2:E8: nested single warning'

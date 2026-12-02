@@ -16,7 +16,8 @@ The output directory must be new. The tool builds outside the checkout, loads th
 runner's assemblies through its original dependency manifest and bundled runtime,
 and rejects a mismatched assembly or runtime version. It checks regex captures,
 configuration validation and conversions, positive timeout selection inputs, and
-the case equivalence table. Serializer error text contains JSON input positions;
+the case equivalence table and Unicode property ranges. Matcher-file cases use
+the official IOUtil loader, including JSON extensions and encoding detection. Serializer error text contains JSON input positions;
 for rejected configurations the verifier compares the exception type. It retains
 the build log, invocation, and versioned verification result.
 

@@ -11,11 +11,22 @@ use super::regex::case_folding;
 /// whose UTF-8 encodings have different lengths, so they are evaluated here.
 pub(super) struct Engine {
     fast: Option<fancy_regex::Regex>,
-    backend_slots: Vec<usize>,
+    backend_slots: Vec<GroupAction>,
     nodes: Vec<Node>,
     root: usize,
     slots: usize,
     whole_match_slot: usize,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct GroupAction {
+    pub capture: Option<usize>,
+    pub balance: Option<usize>,
+}
+
+struct Capture {
+    range: Range<usize>,
+    previous: Option<usize>,
 }
 
 enum Node {
@@ -26,7 +37,7 @@ enum Node {
     Assertion(Assertion),
     Concat(Vec<usize>),
     Alt(Vec<usize>),
-    Group(usize, usize),
+    Group(GroupAction, usize),
     Look(usize, LookAround),
     Repeat {
         child: usize,
@@ -49,7 +60,7 @@ enum Node {
 enum Task {
     Node(usize),
     CloseGroup {
-        slot: usize,
+        action: GroupAction,
         start: usize,
     },
     Repeat {
@@ -65,7 +76,7 @@ enum Task {
 #[derive(Clone)]
 struct State {
     position: usize,
-    groups: Vec<Option<Range<usize>>>,
+    groups: Vec<Option<usize>>,
     tasks: Vec<Task>,
 }
 
@@ -73,6 +84,7 @@ struct Budget {
     deadline: Instant,
     remaining: usize,
     depth: usize,
+    captures: Vec<Capture>,
 }
 
 impl Budget {
@@ -90,7 +102,7 @@ impl Budget {
 }
 
 impl Engine {
-    pub fn new(pattern: &str, backend_slots: &[usize], slots: usize) -> Result<Self> {
+    pub fn new(pattern: &str, backend_slots: &[GroupAction], slots: usize) -> Result<Self> {
         let tree = Expr::parse_tree(pattern).context("invalid matcher regular expression")?;
         let hard = |expr: &Expr| {
             matches!(
@@ -102,10 +114,14 @@ impl Engine {
                 || matches!(expr, Expr::LookAround(child, LookAround::LookBehind | LookAround::LookBehindNeg)
                     if matches!(child.as_ref(), Expr::Group(_)) || child.has_descendant(|expr| matches!(expr, Expr::Group(_))))
         };
-        let unique_slots: std::collections::HashSet<_> = backend_slots.iter().collect();
+        let unique_slots: std::collections::HashSet<_> = backend_slots
+            .iter()
+            .filter_map(|action| action.capture)
+            .collect();
         let fast = if !hard(&tree.expr)
             && !tree.expr.has_descendant(hard)
             && unique_slots.len() == backend_slots.len()
+            && backend_slots.iter().all(|action| action.balance.is_none())
         {
             Some(fancy_regex::Regex::new(pattern)?)
         } else {
@@ -117,7 +133,9 @@ impl Engine {
             nodes: Vec::new(),
             root: 0,
             slots,
-            whole_match_slot: backend_slots[0],
+            whole_match_slot: backend_slots[0]
+                .capture
+                .context("missing whole-match capture")?,
         };
         let mut next_group = 1;
         engine.root = engine.compile(&tree.expr, backend_slots, &mut next_group, 0)?;
@@ -131,7 +149,7 @@ impl Engine {
     fn compile(
         &mut self,
         expr: &Expr,
-        slots: &[usize],
+        slots: &[GroupAction],
         next_group: &mut usize,
         depth: usize,
     ) -> Result<usize> {
@@ -156,10 +174,10 @@ impl Engine {
                 Node::Alt(expressions.iter().map(&mut child).collect::<Result<_>>()?)
             }
             Expr::Group(expression) => {
-                let slot = *slots.get(*next_group).context("unknown matcher capture")?;
+                let action = *slots.get(*next_group).context("unknown matcher capture")?;
                 *next_group += 1;
                 let child = self.compile(expression, slots, next_group, depth + 1)?;
-                Node::Group(slot, child)
+                Node::Group(action, child)
             }
             Expr::LookAround(expression, look) => Node::Look(child(expression)?, *look),
             Expr::Repeat {
@@ -174,12 +192,18 @@ impl Engine {
                 greedy: *greedy,
             },
             Expr::Backref { group, casei } => Node::Backref(
-                *slots.get(*group).context("unknown matcher backreference")?,
+                slots
+                    .get(*group)
+                    .and_then(|action| action.capture)
+                    .context("unknown matcher backreference")?,
                 *casei,
             ),
-            Expr::BackrefExistsCondition { group, .. } => {
-                Node::Exists(*slots.get(*group).context("unknown matcher conditional")?)
-            }
+            Expr::BackrefExistsCondition { group, .. } => Node::Exists(
+                slots
+                    .get(*group)
+                    .and_then(|action| action.capture)
+                    .context("unknown matcher conditional")?,
+            ),
             Expr::Conditional {
                 condition,
                 true_branch,
@@ -208,8 +232,11 @@ impl Engine {
             );
             return Ok(captures.map(|captures| {
                 let mut groups = vec![None; self.slots];
-                for (backend, slot) in self.backend_slots.iter().enumerate() {
-                    groups[*slot] = captures
+                for (backend, action) in self.backend_slots.iter().enumerate() {
+                    let Some(slot) = action.capture else {
+                        continue;
+                    };
+                    groups[slot] = captures
                         .get(backend)
                         .map(|capture| capture.as_str().to_owned());
                 }
@@ -223,6 +250,7 @@ impl Engine {
                 .context("invalid matcher timeout")?,
             remaining: 100_000_000,
             depth: 0,
+            captures: Vec::new(),
         };
         for start in 0..=input.len() {
             budget.step()?;
@@ -232,15 +260,18 @@ impl Engine {
                 tasks: vec![Task::Node(self.root)],
             };
             if let Some(mut state) = self.run(&input, state, false, &mut budget)? {
-                state.groups[self.whole_match_slot] = Some(start..state.position);
+                let end = state.position;
+                store_capture(&mut state, self.whole_match_slot, start..end, &mut budget)?;
                 return Ok(Some(
                     state
                         .groups
                         .iter()
                         .map(|range| {
-                            range
-                                .as_ref()
-                                .map(|range| input[range.clone()].iter().collect())
+                            range.as_ref().map(|capture| {
+                                input[budget.captures[*capture].range.clone()]
+                                    .iter()
+                                    .collect()
+                            })
                         })
                         .collect(),
                 ));
@@ -292,9 +323,28 @@ impl Engine {
                 };
                 let id = match task {
                     Task::Node(id) => id,
-                    Task::CloseGroup { slot, start } => {
-                        state.groups[slot] =
-                            Some(start.min(state.position)..start.max(state.position));
+                    Task::CloseGroup { action, start } => {
+                        let mut range = start.min(state.position)..start.max(state.position);
+                        if let Some(slot) = action.balance {
+                            let Some(head) = state.groups[slot] else {
+                                break 'branch;
+                            };
+                            let capture = &budget.captures[head];
+                            state.groups[slot] = capture.previous;
+                            if range.start >= capture.range.end {
+                                range.end = range.start;
+                                range.start = capture.range.end;
+                            } else if range.end <= capture.range.start {
+                                range.start = range.end;
+                                range.end = capture.range.start;
+                            } else {
+                                range.start = range.start.max(capture.range.start);
+                                range.end = range.end.min(capture.range.end);
+                            }
+                        }
+                        if let Some(slot) = action.capture {
+                            store_capture(&mut state, slot, range, budget)?;
+                        }
                         continue;
                     }
                     Task::Repeat {
@@ -399,9 +449,9 @@ impl Engine {
                         }
                         state.tasks.push(Task::Node(*first));
                     }
-                    Node::Group(slot, child) => {
+                    Node::Group(action, child) => {
                         state.tasks.push(Task::CloseGroup {
-                            slot: *slot,
+                            action: *action,
                             start: state.position,
                         });
                         state.tasks.push(Task::Node(*child));
@@ -433,7 +483,8 @@ impl Engine {
                         previous: None,
                     }),
                     Node::Backref(slot, ignore_case) => {
-                        if let Some(range) = &state.groups[*slot] {
+                        if let Some(head) = state.groups[*slot] {
+                            let range = &budget.captures[head].range;
                             let Some(next) = consume(
                                 input,
                                 state.position,
@@ -478,6 +529,25 @@ impl Engine {
         }
         Ok(None)
     }
+}
+
+fn store_capture(
+    state: &mut State,
+    slot: usize,
+    range: Range<usize>,
+    budget: &mut Budget,
+) -> Result<()> {
+    ensure!(
+        budget.captures.len() < 1_000_000,
+        "matcher capture history limit exceeded"
+    );
+    let head = budget.captures.len();
+    budget.captures.push(Capture {
+        range,
+        previous: state.groups[slot],
+    });
+    state.groups[slot] = Some(head);
+    Ok(())
 }
 
 fn next_unit(input: &[char], position: usize, backwards: bool) -> Option<(char, usize)> {

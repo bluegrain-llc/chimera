@@ -1,0 +1,1 @@
+require('./commands.cjs')('post');

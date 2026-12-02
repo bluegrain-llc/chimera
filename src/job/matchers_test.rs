@@ -273,3 +273,42 @@ fn large_linear_matches_use_the_fast_path_without_spending_backtracking_budget()
     assert_eq!(captures[0], line);
     assert_eq!(captures[1], captures[0]);
 }
+
+#[test]
+fn native_matcher_file_syntax_and_encodings_match() {
+    use base64::Engine;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/matcher_file_native.json"
+    ))
+    .unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    for case in fixture["cases"].as_array().unwrap() {
+        let file = tmp.path().join("native-file.json");
+        std::fs::write(
+            &file,
+            base64::engine::general_purpose::STANDARD
+                .decode(case["bytes"].as_str().unwrap())
+                .unwrap(),
+        )
+        .unwrap();
+        let mut registry = MatcherRegistry::default();
+        let actual = registry.add_file(&file);
+        assert_eq!(
+            actual.is_ok(),
+            case["expected"]["ok"] == true,
+            "{case}: {actual:?}"
+        );
+        if actual.is_ok() {
+            let owners: Vec<_> = registry
+                .configs
+                .iter()
+                .map(|config| config.owner.as_str())
+                .collect();
+            let expected = case["expected"]["result"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default();
+            assert_eq!(json!(owners), json!(expected), "{case}");
+        }
+    }
+}
