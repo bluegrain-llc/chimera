@@ -36,7 +36,11 @@ fn plan() -> Plan {
 
 #[tokio::test]
 async fn results_upload_uses_step_identity_and_job_auth_only_for_results_apis() {
-    for backend in ["BLOB_STORAGE_TYPE_AZURE", "BLOB_STORAGE_TYPE_UNSPECIFIED"] {
+    for (backend, sdk) in [
+        ("BLOB_STORAGE_TYPE_AZURE", false),
+        ("BLOB_STORAGE_TYPE_AZURE", true),
+        ("BLOB_STORAGE_TYPE_UNSPECIFIED", true),
+    ] {
         let server = MockServer::start().await;
         Mock::given(method("POST")).and(path(GET)).and(header("authorization", "Bearer summary-job-token"))
             .and(body_partial_json(json!({"workflow_run_backend_id":"plan","workflow_job_run_backend_id":"job","step_backend_id":"child"})))
@@ -54,7 +58,9 @@ async fn results_upload_uses_step_identity_and_job_auth_only_for_results_apis() 
             .and(body_partial_json(json!({"workflow_run_backend_id":"plan","workflow_job_run_backend_id":"job","step_backend_id":"child","size":3})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok":true}))).expect(1).mount(&server).await;
 
-        client(&server)
+        let mut client = client(&server);
+        client.results_summary_create_only = sdk;
+        client
             .upload_results_summary(&plan(), "child", "é\n".as_bytes().to_vec())
             .await
             .unwrap();
@@ -71,6 +77,13 @@ async fn results_upload_uses_step_identity_and_job_auth_only_for_results_apis() 
                 .get("x-ms-blob-type")
                 .map(|value| value.to_str().unwrap()),
             (backend == "BLOB_STORAGE_TYPE_AZURE").then_some("BlockBlob")
+        );
+        assert_eq!(
+            requests[1]
+                .headers
+                .get("if-none-match")
+                .map(|value| value.to_str().unwrap()),
+            (sdk && backend == "BLOB_STORAGE_TYPE_AZURE").then_some("*")
         );
         let metadata: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
         chrono::DateTime::parse_from_rfc3339(metadata["uploaded_at"].as_str().unwrap()).unwrap();
@@ -192,4 +205,52 @@ fn protobuf_size_limit_accepts_decimal_strings_and_numbers_and_rejects_invalid_v
             .is_err()
         );
     }
+}
+
+#[tokio::test]
+async fn azure_sdk_mode_refuses_to_replace_a_published_embedded_summary() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let server = MockServer::start().await;
+    Mock::given(method("POST")).and(path(GET)).respond_with(ResponseTemplate::new(200).set_body_json(json!({
+        "summary_url":format!("{}/blob",server.uri()), "soft_size_limit":"1048576", "blob_storage_type":"BLOB_STORAGE_TYPE_AZURE"})))
+        .expect(2).mount(&server).await;
+    let writes = Arc::new(AtomicUsize::new(0));
+    Mock::given(method("PUT"))
+        .and(path("/blob"))
+        .and(header("if-none-match", "*"))
+        .respond_with(move |_: &wiremock::Request| {
+            ResponseTemplate::new(if writes.fetch_add(1, Ordering::SeqCst) == 0 {
+                201
+            } else {
+                409
+            })
+        })
+        .expect(2)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(META))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"ok":true})))
+        .expect(1)
+        .mount(&server)
+        .await;
+    let mut client = client(&server);
+    let manifest: crate::job::schema::JobManifest = serde_json::from_value(json!({
+        "plan":{}, "variables":{"SYSTEM.GITHUB.RESULTS_UPLOAD_WITH_SDK":{"value":" True "}},
+        "resources":{"endpoints":[{"name":"SystemVssConnection", "url":server.uri(),
+          "authorization":{"scheme":"OAuth", "parameters":{"AccessToken":"summary-job-token"}}}]}
+    }))
+    .unwrap();
+    client.configure_from_manifest(&manifest).unwrap();
+
+    client
+        .upload_results_summary(&plan(), "child", b"pre\n".to_vec())
+        .await
+        .unwrap();
+    let error = client
+        .upload_results_summary(&plan(), "child", b"post\n".to_vec())
+        .await
+        .unwrap_err();
+
+    assert!(error.to_string().contains("409"));
 }

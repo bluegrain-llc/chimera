@@ -81,6 +81,10 @@ impl JobClient {
             .timeout(Duration::from_secs(30));
         if signed.blob_storage_type == "BLOB_STORAGE_TYPE_AZURE" {
             request = request.header("x-ms-blob-type", "BlockBlob");
+            if self.results_summary_create_only {
+                // The official Azure SDK path creates each step's blob once.
+                request = request.header("If-None-Match", "*");
+            }
         }
         let response = request
             .send()

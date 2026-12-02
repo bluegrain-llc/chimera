@@ -75,6 +75,7 @@ pub struct JobClient {
     pipelines_url: Option<String>,
     results_url: Option<String>,
     job_access_token: Option<String>,
+    results_summary_create_only: bool,
     change_id: AtomicI64,
 }
 
@@ -99,6 +100,7 @@ impl JobClient {
             pipelines_url: None,
             results_url: None,
             job_access_token: None,
+            results_summary_create_only: false,
             change_id: AtomicI64::new(0),
         }
     }
@@ -108,6 +110,10 @@ impl JobClient {
         let server_url = manifest.server_url()?.to_string();
         self.job_access_token = Some(access_token);
         self.server_url = server_url;
+        self.results_summary_create_only = manifest.variables.iter().any(|(name, variable)| {
+            name.eq_ignore_ascii_case("system.github.results_upload_with_sdk")
+                && variable.value.trim().eq_ignore_ascii_case("true")
+        });
         if let Ok(pipelines_url) = manifest.pipelines_url() {
             self.pipelines_url = Some(pipelines_url.to_string());
         }
