@@ -774,6 +774,13 @@ pub fn resolve_container_specs(
     Ok((job_container, services))
 }
 
+/// Values accepted for publication after every step and post action completes.
+pub struct JobExecutionResult {
+    pub conclusion: JobConclusion,
+    pub outputs: HashMap<String, String>,
+    pub environment_url: Option<String>,
+}
+
 /// Run all steps in a job manifest.
 #[allow(clippy::too_many_arguments)]
 pub async fn run_all_steps(
@@ -788,7 +795,7 @@ pub async fn run_all_steps(
     docker_resources: Option<&JobDockerResources>,
     node_runtimes: &NodeRuntimes,
     feed_sender: Option<&FeedSender>,
-) -> Result<(JobConclusion, HashMap<String, String>)> {
+) -> Result<JobExecutionResult> {
     let secrets = job_secrets(manifest);
     let masks = action_cache.secret_masker();
     add_job_secrets(&masks, manifest, &secrets);
@@ -1391,9 +1398,46 @@ pub async fn run_all_steps(
         !value.is_empty() && !reveals_secret
     });
 
+    if manifest
+        .actions_environment
+        .as_ref()
+        .and_then(|environment| environment.url.as_ref())
+        .is_some_and(|url| {
+            !url.is_null() && url.get("type").and_then(serde_json::Value::as_u64) != Some(7)
+        })
+    {
+        output_messages.push("Evaluate and set environment url".to_string());
+    }
+    let environment_url = match super::environment::evaluate_environment_url(
+        manifest.actions_environment.as_ref(),
+        &output_context,
+    ) {
+        Ok(Some(url)) => {
+            if job_state.masks.reveals_secret(&url) {
+                if let Some(environment) = &manifest.actions_environment {
+                    output_messages.push(format!(
+                        "##[warning]Skip setting environment url as environment '{}' may contain secret.",
+                        environment.name
+                    ));
+                }
+                None
+            } else {
+                output_messages.push(format!("Evaluated environment url: {url}"));
+                Some(url)
+            }
+        }
+        Ok(None) => None,
+        Err(error) => {
+            job_failed = true;
+            output_messages.push("##[error]Failed to evaluate environment url".to_string());
+            output_messages.push(format!("##[error]{error:#}"));
+            None
+        }
+    };
+
     for message in output_messages {
         let content = job_state.masks.mask(&message);
-        warn!(message = %content, "job output finalization");
+        warn!(message = %content, "job finalization");
         if let Some(sender) = &job_log_tx
             && sender
                 .send(LogLine {
@@ -1422,7 +1466,11 @@ pub async fn run_all_steps(
     } else {
         JobConclusion::Succeeded
     };
-    Ok((conclusion, job_outputs))
+    Ok(JobExecutionResult {
+        conclusion,
+        outputs: job_outputs,
+        environment_url,
+    })
 }
 
 /// Whether a step's `if:` still holds once the job is cancelled. Like the official

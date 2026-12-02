@@ -364,7 +364,7 @@ async fn cancel_token_cancels_job() {
     let cancel = chimera::job::cancel::JobCancel::new();
     cancel.force();
 
-    let (conclusion, _) = chimera::job::execute::run_all_steps(
+    let result = chimera::job::execute::run_all_steps(
         &manifest,
         &env.job_client,
         &env.workspace,
@@ -379,5 +379,5 @@ async fn cancel_token_cancels_job() {
     )
     .await
     .unwrap();
-    assert_eq!(conclusion, JobConclusion::Cancelled);
+    assert_eq!(result.conclusion, JobConclusion::Cancelled);
 }

@@ -74,6 +74,10 @@ pub fn normalize_manifest(raw: &Value) -> Value {
         result.insert("jobOutputs".into(), outputs.clone());
     }
 
+    if let Some(environment) = obj.get("actionsEnvironment") {
+        result.insert("actionsEnvironment".into(), environment.clone());
+    }
+
     // ContextData: uses PipelineContextData format {t: 2, d: [{k: ..., v: ...}]}
     let mut context_data = obj
         .get("contextData")

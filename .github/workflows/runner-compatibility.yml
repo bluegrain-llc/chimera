@@ -50,10 +50,11 @@ jobs:
       - name: Record fixture inputs
         env:
           FIXTURE_SHA: ${{ inputs.fixture_sha }}
+          COMPARISON_ID: ${{ inputs.comparison_id }}
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":5,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":6,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -793,3 +794,75 @@ jobs:
           marker: cancel-wait
           wait: 'true'
           ready_id: ${{ inputs.comparison_id }}
+
+  deployment-literal:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    environment:
+      name: chimera-compat-${{ inputs.comparison_id }}-${{ inputs.engine }}-literal
+      url: https://example.invalid/literal
+    steps:
+      - run: echo 'CHIMERA_COMPAT_OBSERVATION={"case":"deployment-literal","value":true}'
+
+  deployment-missing:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    environment:
+      name: chimera-compat-${{ inputs.comparison_id }}-${{ inputs.engine }}-missing
+    steps:
+      - run: echo 'CHIMERA_COMPAT_OBSERVATION={"case":"deployment-missing","value":true}'
+
+  deployment-values:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [output, empty, malformed, object, masked]
+    environment:
+      name: chimera-compat-${{ inputs.comparison_id }}-${{ inputs.engine }}-${{ matrix.mode }}
+      url: ${{ fromJSON(steps.deploy.outputs.renamed) }}
+    steps:
+      - name: Write deployment output under its declared name
+        id: deploy
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          python3 - <<'PY'
+          import json,os
+          mode=os.environ['MODE']
+          values={'output':'https://example.invalid/release-42','empty':None,
+                  'object':{},'masked':'https://example.invalid/synthetic-deployment-private'}
+          if mode=='masked': print('::add-mask::synthetic-deployment-private')
+          value='broken-json' if mode=='malformed' else json.dumps(values[mode])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as output: output.write('renamed='+value+'\n')
+          print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'deployment-'+mode,'value':True}))
+          PY
+
+  deployment-post:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    environment:
+      name: chimera-compat-${{ inputs.comparison_id }}-${{ inputs.engine }}-post
+      url: ${{ format('{0}/{1}', env.DEPLOY_URL, job.status) }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Update deployment URL from cleanup
+        uses: ./.github/actions/compat-environment
+
+  deployment-results:
+    needs: [deployment-literal, deployment-missing, deployment-values, deployment-post]
+    if: ${{ always() && !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    steps:
+      - name: Observe deployment job finalization results
+        env:
+          LITERAL: ${{ needs.deployment-literal.result }}
+          MISSING: ${{ needs.deployment-missing.result }}
+          VALUES: ${{ needs.deployment-values.result }}
+          POST: ${{ needs.deployment-post.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"deployment-results","value":{key:os.environ[key] for key in ["LITERAL","MISSING","VALUES","POST"]}}))'

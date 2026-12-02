@@ -488,7 +488,9 @@ impl Runner {
         heartbeat_cancel.cancel();
         let _ = heartbeat_handle.await;
 
-        let (conclusion, job_outputs) = job_result.context("running job steps")?;
+        let result = job_result.context("running job steps")?;
+        let conclusion = result.conclusion;
+        let job_outputs = result.outputs;
 
         info!(conclusion = %conclusion, "job steps completed");
 
@@ -501,6 +503,7 @@ impl Runner {
                 conclusion,
                 &outputs_payload,
                 &[],
+                result.environment_url.as_deref(),
             )
             .await
             .context("completing job")?;

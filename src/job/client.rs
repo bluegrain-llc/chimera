@@ -224,6 +224,7 @@ impl JobClient {
         conclusion: JobConclusion,
         outputs: &serde_json::Value,
         step_results: &[CompletionStepResult],
+        environment_url: Option<&str>,
     ) -> Result<()> {
         let token = self.job_token()?;
         let url = format!("{}/completejob", self.server_url.trim_end_matches('/'));
@@ -233,13 +234,19 @@ impl JobClient {
         // and will display the correct status.
         let api_conclusion = conclusion.as_api_str();
 
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "planId": plan_id,
             "jobId": job_id,
             "conclusion": api_conclusion,
             "outputs": outputs,
             "stepResults": step_results,
         });
+
+        // Match CompleteJobRequest.EmitDefaultValue=false: omit an absent URL,
+        // but preserve an explicitly evaluated empty string.
+        if let Some(url) = environment_url {
+            body["environmentUrl"] = serde_json::Value::String(url.to_string());
+        }
 
         debug!(%conclusion, api_conclusion, "completing job");
 

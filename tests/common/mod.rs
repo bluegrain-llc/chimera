@@ -81,6 +81,16 @@ impl TestEnv {
         manifest: &JobManifest,
         cancel: JobCancel,
     ) -> anyhow::Result<(chimera::job::client::JobConclusion, HashMap<String, String>)> {
+        let result = self.run_result_with_cancel(manifest, cancel).await?;
+        Ok((result.conclusion, result.outputs))
+    }
+
+    /// Include final deployment metadata in assertions.
+    pub async fn run_result_with_cancel(
+        &self,
+        manifest: &JobManifest,
+        cancel: JobCancel,
+    ) -> anyhow::Result<chimera::job::execute::JobExecutionResult> {
         let base_env = build_base_env(manifest, &self.workspace, "test-runner");
         let action_cache = if manifest.actions_download_infos.is_some()
             || manifest
@@ -169,6 +179,7 @@ impl TestEnv {
             None,
         )
         .await
+        .map(|result| (result.conclusion, result.outputs))
     }
 }
 

@@ -375,7 +375,7 @@ async fn continue_on_error_works() {
     )
     .await
     .unwrap();
-    assert_eq!(result.0, JobConclusion::Succeeded);
+    assert_eq!(result.conclusion, JobConclusion::Succeeded);
 }
 
 #[tokio::test]
@@ -434,7 +434,7 @@ async fn failure_stops_remaining_steps() {
     )
     .await
     .unwrap();
-    assert_eq!(result.0, JobConclusion::Failed);
+    assert_eq!(result.conclusion, JobConclusion::Failed);
 }
 
 #[tokio::test]
@@ -486,7 +486,7 @@ async fn secrets_from_context_data_resolved() {
     )
     .await
     .unwrap();
-    assert_eq!(result.0, JobConclusion::Succeeded);
+    assert_eq!(result.conclusion, JobConclusion::Succeeded);
 }
 
 #[tokio::test]
@@ -549,7 +549,7 @@ async fn cancel_token_returns_cancelled_between_steps() {
     )
     .await
     .unwrap();
-    assert_eq!(result.0, JobConclusion::Cancelled);
+    assert_eq!(result.conclusion, JobConclusion::Cancelled);
 }
 
 #[tokio::test]
