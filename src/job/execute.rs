@@ -128,7 +128,8 @@ fn step_working_directory(
         return Ok(None);
     };
 
-    let ctx = ExprContext::new(env, job_state, false, false);
+    let ctx =
+        ExprContext::new(env, job_state, false, false).with_env_values(step.environment.as_ref());
     let resolved = super::expression::resolve_template(raw, &ctx)?;
     let trimmed = resolved.trim();
     Ok((!trimmed.is_empty()).then(|| trimmed.to_string()))
@@ -353,7 +354,8 @@ pub async fn run_host_step(
 
     let env = build_step_env(step, job_state, workspace, base_env);
 
-    let expr_ctx = ExprContext::new(&env, job_state, false, false);
+    let expr_ctx =
+        ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
     let script = super::expression::resolve_template(script_raw, &expr_ctx)?;
 
     let shell = step_shell(step, job_state, "bash")?;
@@ -418,7 +420,8 @@ pub async fn run_container_step(
 
     let env = build_step_env(step, job_state, workspace, base_env);
 
-    let expr_ctx = ExprContext::new(&env, job_state, false, false);
+    let expr_ctx =
+        ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
     let script = super::expression::resolve_template(script_raw, &expr_ctx)?;
 
     let timeout = step.timeout();
@@ -606,13 +609,24 @@ pub fn evaluate_step(
         .transpose()
         .context("evaluating the step's env")?;
 
-    // A script step's inputs are its script, shell and working directory, which it
-    // evaluates itself.
+    evaluate_step_inputs(&evaluated, job_state, workspace, base_env)
+}
+
+fn evaluate_step_inputs(
+    step: &Step,
+    job_state: &JobState,
+    workspace: &Workspace,
+    base_env: &HashMap<String, String>,
+) -> Result<Step> {
+    let mut evaluated = step.clone();
+    // Script inputs are evaluated by the script handler. An action's with is
+    // evaluated once here, after its env, and is data in every later handler.
     if step.is_script() {
         return Ok(evaluated);
     }
-    let env = build_step_env(&evaluated, job_state, workspace, base_env);
-    let inputs_ctx = ExprContext::new(&env, job_state, false, false);
+    let env = build_step_env(step, job_state, workspace, base_env);
+    let inputs_ctx =
+        ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
     evaluated.inputs = super::expression::resolve_template_map(&step.inputs, &inputs_ctx)
         .context("evaluating the step's with")?;
     Ok(evaluated)
@@ -719,7 +733,12 @@ fn job_secrets(manifest: &JobManifest) -> HashMap<String, String> {
     manifest
         .variables
         .iter()
-        .filter(|(_, v)| v.is_secret && !v.value.is_empty())
+        .filter(|(name, v)| {
+            v.is_secret
+                && !v.value.is_empty()
+                && !name.eq_ignore_ascii_case("system.github.token")
+                && !name.eq_ignore_ascii_case("system.accessToken")
+        })
         .map(|(k, v)| (k.clone(), v.value.clone()))
         .chain(context_secrets(manifest).map(|(k, v)| (k.clone(), v.to_string())))
         .collect()
@@ -1437,6 +1456,14 @@ fn add_job_secrets(
         .values()
         .map(String::as_str)
         .chain(manifest.access_token().ok())
+        .chain(manifest.github_token())
+        .chain(
+            manifest
+                .variables
+                .values()
+                .filter(|v| v.is_secret)
+                .map(|v| v.value.as_str()),
+        )
     {
         masks.add(value);
     }
@@ -1493,7 +1520,7 @@ async fn execute_step(
         .is_some();
 
     log_sender.send_banner(runner_name, has_docker).await;
-    let step = match evaluate_step(step, job_state, workspace, base_env) {
+    let step = match evaluate_step_inputs(step, job_state, workspace, base_env) {
         Ok(step) => step,
         Err(e) => return fail_step(log_sender, &e).await,
     };
@@ -1861,14 +1888,33 @@ async fn report_step_completed(
 /// whether its `if:` holds. Like the official runner, an expression in any of them
 /// that cannot be evaluated fails the step rather than skipping it.
 fn plan_step(step: &Step, ctx: &ExprContext) -> (Step, Result<bool>) {
-    match resolve_step_fields(step, ctx) {
+    let environment = step
+        .environment
+        .as_ref()
+        .map(|values| super::expression::resolve_template_map(values, ctx))
+        .transpose();
+    let environment = match environment {
+        Ok(values) => values,
+        Err(error) => {
+            return (
+                step.clone(),
+                Err(error.context("evaluating the step's env")),
+            );
+        }
+    };
+    let ctx = ctx.clone().with_env_values(environment.as_ref());
+    let prepared = Step {
+        environment,
+        ..step.clone()
+    };
+    match resolve_step_fields(&prepared, &ctx) {
         Ok(resolved) => {
             let should_run =
-                super::expression::evaluate_condition(resolved.condition.as_deref(), ctx)
+                super::expression::evaluate_condition(resolved.condition.as_deref(), &ctx)
                     .context("evaluating the step's if");
             (resolved, should_run)
         }
-        Err(e) => (step.clone(), Err(e)),
+        Err(error) => (prepared, Err(error)),
     }
 }
 

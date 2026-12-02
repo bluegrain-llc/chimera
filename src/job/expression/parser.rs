@@ -88,19 +88,33 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_compare(&mut self) -> Result<Expr, String> {
-        let left = self.parse_unary()?;
-        let op = match self.peek() {
-            Some(Token::Eq) => BinOp::Eq,
-            Some(Token::Neq) => BinOp::Neq,
-            Some(Token::Lt) => BinOp::Lt,
-            Some(Token::Gt) => BinOp::Gt,
-            Some(Token::Le) => BinOp::Le,
-            Some(Token::Ge) => BinOp::Ge,
-            _ => return Ok(left),
-        };
-        self.advance();
-        let right = self.parse_unary()?;
-        Ok(Expr::Binary(op, Box::new(left), Box::new(right)))
+        let mut left = self.parse_relational()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Eq) => BinOp::Eq,
+                Some(Token::Neq) => BinOp::Neq,
+                _ => return Ok(left),
+            };
+            self.advance();
+            let right = self.parse_relational()?;
+            left = Expr::Binary(op, Box::new(left), Box::new(right));
+        }
+    }
+
+    fn parse_relational(&mut self) -> Result<Expr, String> {
+        let mut left = self.parse_unary()?;
+        loop {
+            let op = match self.peek() {
+                Some(Token::Lt) => BinOp::Lt,
+                Some(Token::Gt) => BinOp::Gt,
+                Some(Token::Le) => BinOp::Le,
+                Some(Token::Ge) => BinOp::Ge,
+                _ => return Ok(left),
+            };
+            self.advance();
+            let right = self.parse_unary()?;
+            left = Expr::Binary(op, Box::new(left), Box::new(right));
+        }
     }
 
     fn parse_unary(&mut self) -> Result<Expr, String> {
@@ -180,6 +194,18 @@ impl<'a> Parser<'a> {
             }
         }
         self.expect(&Token::RParen)?;
+        let (minimum, maximum) = match func_name.to_ascii_lowercase().as_str() {
+            "contains" | "startswith" | "endswith" => (2, 2),
+            "tojson" | "fromjson" => (1, 1),
+            "join" => (1, 2),
+            "format" | "hashfiles" => (1, 255),
+            "case" => (3, 255),
+            "success" | "failure" | "cancelled" | "always" => (0, 0),
+            _ => return Err(format!("unknown function: {func_name}()")),
+        };
+        if !(minimum..=maximum).contains(&args.len()) {
+            return Err(format!("invalid argument count for {func_name}()"));
+        }
         Ok(Expr::Call(func_name, args))
     }
 

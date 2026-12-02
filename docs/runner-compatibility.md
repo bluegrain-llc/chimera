@@ -95,8 +95,24 @@ literal expression-looking values, final environment evaluation, and an output
 expression failure observed by a dependent job. The comparator still accepts
 retained version 1 evidence using that version's required observations.
 
+Suite version 3 adds numeric coercion and NaN comparisons, Unicode ordinal
+comparisons, collection identity and indices, lazy function arguments, format
+escaping/conversion and a failing format observed by a dependent job. It checks
+whole contexts with typed matrix and reusable-workflow input handoffs. The local
+composite manifest exercises runner expression parsing directly, including
+`case()` and NaN literals. Context observations record selected stable metadata
+and type checks; secret values and per-run identities are never printed. Whole
+`github` and `secrets` serialization uses synthetic execution tests; live fixtures
+check their identity and selected metadata without serializing credentials.
+
+The pinned Linux runner bundles .NET 8.0.33. Its ICU ordinal comparer orders
+valid surrogate pairs after BMP characters; this differs from comparing UTF-16
+units without recognizing pairs. Reference source:
+
+https://github.com/dotnet/runtime/blob/v8.0.33/src/libraries/System.Private.CoreLib/src/System/Globalization/OrdinalCasing.Icu.cs
+
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
-expression types, collection equality, formatting, whole `vars`, file hashing and
+expression types, collection equality, formatting, whole contexts, file hashing and
 exclusions, lifecycle state and failed posts, environment-file propagation and
 isolation, malformed files, annotation commands, literal/base64 masking, summary
 file creation, and server-expanded matrix/reusable-workflow handoffs. Optional

@@ -48,7 +48,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":2,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":3,"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -100,6 +100,100 @@ jobs:
           CONCLUSION: ${{ steps.soft.conclusion }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"soft-failure","value":{"outcome":os.environ["OUTCOME"],"conclusion":os.environ["CONCLUSION"]}}))'
+
+  expressions:
+    needs: core
+    strategy:
+      matrix:
+        item: [{name: typed, values: [1, 2], enabled: true}]
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    env:
+      DECLARED: job
+      CaseName: mixed
+      INPUT_ENGINE: process-only
+    steps:
+      - name: Checkout pinned fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Prepare expression inputs
+        id: data
+        run: |
+          echo 'invalid={' >> "$GITHUB_OUTPUT"
+          echo 'literal={1}' >> "$GITHUB_OUTPUT"
+      - name: Record whole contexts
+        env:
+          LOCAL: step
+          WHOLE_ENV: ${{ toJSON(env) }}
+          WHOLE_RUNNER: ${{ toJSON(runner) }}
+          WHOLE_INPUTS: ${{ toJSON(inputs) }}
+          SECRET_SCOPE: ${{ secrets == secrets && secrets['system.github.token'] == '' && secrets['system.accessToken'] == '' }}
+          WHOLE_VARS: ${{ toJSON(vars) }}
+          WHOLE_STEPS: ${{ toJSON(steps) }}
+          GITHUB_SCOPE: ${{ github == github }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_PROTECTED: ${{ github.ref_protected }}
+          WHOLE_NEEDS: ${{ toJSON(needs) }}
+          WHOLE_MATRIX: ${{ toJSON(matrix) }}
+          WHOLE_STRATEGY: ${{ toJSON(strategy) }}
+          WHOLE_JOB: ${{ toJSON(job) }}
+          CASE_SENSITIVE_ENV: ${{ env.CaseName == 'mixed' && env.casename == '' }}
+        run: |
+          python3 - <<'PYTHON'
+          import json,os
+          names=['env','runner','inputs','vars','steps','needs','matrix','strategy','job']
+          values={name:json.loads(os.environ['WHOLE_'+name.upper()]) for name in names}
+          result={'objects':{name:isinstance(value,dict) for name,value in values.items()}}
+          result['env']=values['env']
+          result['runner']={key:values['runner'].get(key) for key in ['os','arch','environment']}
+          result['inputs']={key:values['inputs'].get(key) for key in ['containers','live_services']}
+          result['input_scope']=values['inputs'].get('engine') in ['official','chimera']
+          result['secrets_exclude_system_tokens']=os.environ['SECRET_SCOPE']=='true'
+          result['vars_strings']=all(isinstance(value,str) for value in values['vars'].values())
+          result['steps']=values['steps']['data']
+          result['github']={'repository':os.environ['GITHUB_REPOSITORY'],'event_name':os.environ['GITHUB_EVENT_NAME'],'ref_protected':os.environ['GITHUB_REF_PROTECTED'],'identity':os.environ['GITHUB_SCOPE']=='true'}
+          result['no_command_files']='GITHUB_OUTPUT' not in values['env']
+          result['needs']=values['needs']
+          result['matrix']=values['matrix']
+          result['strategy']=values['strategy']
+          result['job_status']=values['job']['status']
+          result['env_case']=os.environ['CASE_SENSITIVE_ENV']=='true'
+          print('CHIMERA_COMPAT_OBSERVATION='+json.dumps({'case':'expression-contexts','value':result}))
+          PYTHON
+      - name: Record runner-only expression syntax
+        uses: ./.github/actions/compat-expressions
+        with:
+          extra-name: extra-value
+
+  expression-format-failure:
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Prepare invalid format
+        id: data
+        run: echo 'invalid={' >> "$GITHUB_OUTPUT"
+      - name: Evaluate invalid format
+        env:
+          INVALID: ${{ format(steps.data.outputs.invalid, 'unused') }}
+        run: exit 99
+      - name: Record format failure cleanup
+        if: always()
+        run: echo 'CHIMERA_COMPAT_OBSERVATION={"case":"expression-format-cleanup","value":true}'
+
+  expression-format-result:
+    needs: expression-format-failure
+    if: always()
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Record format failure result
+        env:
+          RESULT: ${{ needs.expression-format-failure.result }}
+        run: |
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expression-format-result","value":os.environ["RESULT"]}))'
 
   needs:
     needs: core

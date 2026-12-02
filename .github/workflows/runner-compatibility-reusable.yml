@@ -8,6 +8,12 @@ on:
       fixture_sha:
         type: string
         required: true
+      enabled:
+        type: boolean
+        default: true
+      count:
+        type: number
+        default: 2
       message:
         type: string
         required: true
@@ -25,6 +31,8 @@ jobs:
         id: output
         env:
           MESSAGE: ${{ inputs.message }}
+          ALL_INPUTS: ${{ toJSON(inputs) }}
         run: |
           python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"reusable-input","value":os.environ["MESSAGE"]}))'
+          python3 -c 'import json,os; values=json.loads(os.environ["ALL_INPUTS"]); print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"expression-reusable-context","value":{key:values[key] for key in ["enabled","count","message"]}}))'
           echo "value=$MESSAGE" >> "$GITHUB_OUTPUT"

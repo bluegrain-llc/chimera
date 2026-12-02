@@ -153,6 +153,23 @@ class ComparisonTests(unittest.TestCase):
             value["jobs"]["output-finalization-failure"] = {"conclusion": "failure"}
         self.assertTrue(self.compare(expected, actual)[0])
 
+    def test_expression_suite_requires_observations_and_a_failing_invalid_format(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        for value in (expected, actual):
+            value["observations"]["suite"]["version"] = 3
+        with self.assertRaisesRegex(compat.CompatibilityError, "expression-values"):
+            self.compare(expected, actual)
+        for value in (expected, actual):
+            value["observations"].update({key: True for key in compat.REQUIRED_BY_VERSION[3]
+                                          if key not in value["observations"]})
+            value["jobs"]["output-finalization-failure"] = {"conclusion": "failure"}
+            value["jobs"]["expression-format-failure"] = {"conclusion": "success"}
+        with self.assertRaisesRegex(compat.CompatibilityError, "invalid format"):
+            self.compare(expected, actual)
+        for value in (expected, actual):
+            value["jobs"]["expression-format-failure"]["conclusion"] = "failure"
+        self.assertTrue(self.compare(expected, actual)[0])
+
     def test_unverified_official_version_cannot_pass(self):
         expected = snapshot("official")
         expected["observed_runner_versions"] = ["2.338.3"]

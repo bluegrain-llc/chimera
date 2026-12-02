@@ -223,3 +223,37 @@ fn container_env_remaps_github_paths() {
     assert_eq!(env["RUNNER_TOOL_CACHE"], "/github/tool-cache");
     assert_eq!(env["CUSTOM_VAR"], "kept");
 }
+
+#[test]
+fn metadata_expressions_use_own_inputs_and_declared_env() {
+    let mut metadata = make_docker_metadata("ubuntu:24.04");
+    metadata.runs.env = Some(HashMap::from([(
+        "FROM_ACTION".into(),
+        "${{ inputs.message }}".into(),
+    )]));
+    let state = crate::job::execute::JobState::new(
+        Default::default(),
+        HashMap::new(),
+        serde_json::json!({"inputs":{"message":"workflow"}}),
+    );
+    let mut env = HashMap::from([("INPUT_MESSAGE".into(), "process".into())]);
+    let declared = HashMap::from([("LOCAL".into(), "step".into())]);
+    let inputs = HashMap::from([("message".into(), "action".into())]);
+    merge_action_env(&mut env, &metadata, &state, Some(&declared), &inputs).unwrap();
+    assert_eq!(env["FROM_ACTION"], "action");
+    assert_eq!(
+        resolve_args(
+            &[
+                "${{ inputs.message }}".into(),
+                "${{ env.LOCAL }}".into(),
+                "${{ env.INPUT_MESSAGE }}".into()
+            ],
+            &env,
+            &state,
+            Some(&declared),
+            &inputs
+        )
+        .unwrap(),
+        ["action", "step", ""]
+    );
+}

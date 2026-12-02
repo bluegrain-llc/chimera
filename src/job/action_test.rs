@@ -78,12 +78,13 @@ fn action_inputs_take_the_evaluated_with_verbatim_and_evaluate_defaults() {
         "inputs:\n  value: {}\n  target:\n    default: ${{ env.BASE }}/out\n  unset: {}\nruns:\n  using: node20\n  main: index.js\n",
     );
     let step = action_step(&[("value", "${{ secrets.MY_SECRET }}")]);
-    let state = crate::job::execute::JobState::new(
+    let mut state = crate::job::execute::JobState::new(
         Default::default(),
         HashMap::from([("MY_SECRET".to_string(), "leaked".to_string())]),
         serde_json::json!({}),
     );
     let env = HashMap::from([("BASE".to_string(), "dist".to_string())]);
+    state.env = env.clone();
 
     let inputs = build_action_inputs(
         &metadata,
@@ -94,5 +95,5 @@ fn action_inputs_take_the_evaluated_with_verbatim_and_evaluate_defaults() {
 
     assert_eq!(inputs["INPUT_VALUE"], "${{ secrets.MY_SECRET }}");
     assert_eq!(inputs["INPUT_TARGET"], "dist/out");
-    assert!(!inputs.contains_key("INPUT_UNSET"));
+    assert_eq!(inputs["INPUT_UNSET"], "");
 }

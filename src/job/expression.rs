@@ -1,4 +1,6 @@
+mod context;
 mod eval;
+mod format;
 mod parser;
 mod token;
 mod value;
@@ -15,8 +17,12 @@ use token::{Token, tokenize};
 use value::Value;
 
 /// All data available for evaluating GitHub Actions expressions.
+#[derive(Clone)]
 pub struct ExprContext<'a> {
     pub env: &'a HashMap<String, String>,
+    /// Workflow/job/step env, separate from process-only runtime credentials and paths.
+    pub expression_env: Option<HashMap<String, String>>,
+    pub action_inputs: Option<HashMap<String, String>>,
     pub secrets: &'a HashMap<String, String>,
     pub step_outputs: &'a HashMap<String, HashMap<String, String>>,
     pub step_outcomes: &'a HashMap<String, StepOutcome>,
@@ -42,6 +48,8 @@ impl<'a> ExprContext<'a> {
     ) -> Self {
         Self {
             env,
+            expression_env: Some(job_state.env.clone()),
+            action_inputs: None,
             secrets: &job_state.secrets,
             step_outputs: &job_state.step_outputs,
             step_outcomes: &job_state.step_outcomes,
@@ -55,6 +63,33 @@ impl<'a> ExprContext<'a> {
 
     pub fn with_action_status(mut self, status: StepConclusion) -> Self {
         self.action_status = Some(status);
+        self
+    }
+
+    pub fn with_env_values(mut self, values: Option<&HashMap<String, String>>) -> Self {
+        if let Some(values) = values {
+            self.expression_env
+                .get_or_insert_with(HashMap::new)
+                .extend(values.clone());
+        }
+        self
+    }
+
+    pub fn with_action_inputs(mut self) -> Self {
+        self.action_inputs = Some(
+            self.env
+                .iter()
+                .filter_map(|(name, value)| {
+                    name.strip_prefix("INPUT_")
+                        .map(|name| (name.to_string(), value.clone()))
+                })
+                .collect(),
+        );
+        self
+    }
+
+    pub fn with_inputs(mut self, values: &HashMap<String, String>) -> Self {
+        self.action_inputs = Some(values.clone());
         self
     }
 
@@ -125,7 +160,7 @@ pub fn resolve_expression(expr: &str, ctx: &ExprContext) -> Result<String> {
         .strip_prefix("${{")
         .and_then(|s| s.strip_suffix("}}"));
     match inner {
-        Some(inner) => Ok(evaluate(inner.trim(), ctx)?.to_display()),
+        Some(inner) => expression_string(evaluate(inner.trim(), ctx)?),
         None => Ok(expr.to_string()),
     }
 }
@@ -142,7 +177,12 @@ pub fn resolve_template(template: &str, ctx: &ExprContext) -> Result<String> {
 
         if let Some(end) = find_closing_braces(after_open) {
             let expr = after_open[..end].trim();
-            result.push_str(&evaluate(expr, ctx)?.to_display());
+            let value = evaluate(expr, ctx)?;
+            if start == 0 && end + 2 == after_open.len() && result.is_empty() {
+                result.push_str(&expression_string(value)?);
+            } else {
+                result.push_str(&value.to_display());
+            }
             rest = &after_open[end + 2..];
         } else {
             // Unclosed — pass through remainder
@@ -195,6 +235,13 @@ fn evaluate(expr: &str, ctx: &ExprContext) -> Result<Value> {
     parse_and_eval(expr, ctx).map_err(|e| anyhow!("failed to evaluate `${{{{ {expr} }}}}`: {e}"))
 }
 
+fn expression_string(value: Value) -> Result<String> {
+    if !value.is_primitive() {
+        return Err(anyhow!("expected a string expression result"));
+    }
+    Ok(value.to_display())
+}
+
 fn parse_and_eval(expr: &str, ctx: &ExprContext) -> std::result::Result<Value, String> {
     let tokens = tokenize(expr)?;
     let ast = Parser::new(&tokens).parse()?;
@@ -204,3 +251,7 @@ fn parse_and_eval(expr: &str, ctx: &ExprContext) -> std::result::Result<Value, S
 #[cfg(test)]
 #[path = "expression_test.rs"]
 mod expression_test;
+
+#[cfg(test)]
+#[path = "expression/compat_test.rs"]
+mod compat_test;

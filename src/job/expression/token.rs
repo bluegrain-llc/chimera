@@ -33,6 +33,14 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             ' ' | '\t' | '\n' | '\r' => {
                 chars.next();
             }
+            '.' if chars.clone().nth(1).is_some_and(|c| c.is_ascii_digit())
+                && !matches!(
+                    tokens.last(),
+                    Some(Token::Ident(_) | Token::RParen | Token::RBracket)
+                ) =>
+            {
+                tokens.push(parse_number(&mut chars)?);
+            }
             '.' => {
                 chars.next();
                 tokens.push(Token::Dot);
@@ -131,7 +139,7 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                 }
                 tokens.push(Token::Str(s));
             }
-            '0'..='9' => {
+            '0'..='9' | '-' | '+' => {
                 tokens.push(parse_number(&mut chars)?);
             }
             c if c.is_ascii_alphabetic() || c == '_' => {
@@ -144,11 +152,17 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                         break;
                     }
                 }
-                tokens.push(match ident.as_str() {
-                    "true" => Token::True,
-                    "false" => Token::False,
-                    "null" => Token::Null,
-                    _ => Token::Ident(ident),
+                tokens.push(if tokens.last() == Some(&Token::Dot) {
+                    Token::Ident(ident)
+                } else {
+                    match ident.as_str() {
+                        "true" => Token::True,
+                        "false" => Token::False,
+                        "null" => Token::Null,
+                        "NaN" => Token::Num(f64::NAN),
+                        "Infinity" => Token::Num(f64::INFINITY),
+                        _ => Token::Ident(ident),
+                    }
                 });
             }
             _ => return Err(format!("unexpected character: '{ch}'")),
@@ -159,72 +173,22 @@ pub(crate) fn tokenize(input: &str) -> Result<Vec<Token>, String> {
 }
 
 fn parse_number(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Token, String> {
-    let mut n = String::new();
-
-    // Check for hex: 0x or 0X
-    if chars.peek() == Some(&'0') {
-        n.push('0');
-        chars.next();
-        if let Some(&c) = chars.peek()
-            && (c == 'x' || c == 'X')
+    let mut literal = String::new();
+    while let Some(&ch) = chars.peek() {
+        if ch.is_whitespace()
+            || matches!(
+                ch,
+                ')' | ']' | '(' | '[' | ',' | '!' | '=' | '<' | '>' | '&' | '|'
+            )
         {
-            chars.next();
-            let mut hex = String::new();
-            while let Some(&c) = chars.peek() {
-                if c.is_ascii_hexdigit() {
-                    hex.push(c);
-                    chars.next();
-                } else {
-                    break;
-                }
-            }
-            if hex.is_empty() {
-                return Err("invalid hex literal: no digits after 0x".into());
-            }
-            let val =
-                u64::from_str_radix(&hex, 16).map_err(|e| format!("invalid hex number: {e}"))?;
-            return Ok(Token::Num(val as f64));
-        }
-    }
-
-    // Regular number: digits, optional decimal, optional exponent
-    while let Some(&c) = chars.peek() {
-        if c.is_ascii_digit() || c == '.' {
-            n.push(c);
-            chars.next();
-        } else {
             break;
         }
-    }
-
-    // Scientific notation: e/E optionally followed by +/-
-    if let Some(&c) = chars.peek()
-        && (c == 'e' || c == 'E')
-    {
-        n.push(c);
+        literal.push(ch);
         chars.next();
-        if let Some(&sign) = chars.peek()
-            && (sign == '+' || sign == '-')
-        {
-            n.push(sign);
-            chars.next();
-        }
-        let mut has_exp_digit = false;
-        while let Some(&c) = chars.peek() {
-            if c.is_ascii_digit() {
-                n.push(c);
-                chars.next();
-                has_exp_digit = true;
-            } else {
-                break;
-            }
-        }
-        if !has_exp_digit {
-            return Err(format!("invalid number: {n} (no digits after exponent)"));
-        }
     }
-
-    Ok(Token::Num(
-        n.parse().map_err(|_| format!("invalid number: {n}"))?,
-    ))
+    let number = super::value::parse_number(&literal);
+    if number.is_nan() {
+        return Err(format!("invalid number: {literal}"));
+    }
+    Ok(Token::Num(number))
 }
