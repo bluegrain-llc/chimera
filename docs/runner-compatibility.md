@@ -111,6 +111,24 @@ units without recognizing pairs. Reference source:
 
 https://github.com/dotnet/runtime/blob/v8.0.33/src/libraries/System.Private.CoreLib/src/System/Globalization/OrdinalCasing.Icu.cs
 
+Suite version 4 adds independently calculated hash expectations, ordered search
+roots, exclusions/reinclusions, implicit directory traversal, hidden files,
+character classes and escapes, UTF-16 wildcard width, file boundaries and empty
+files. Separate probes check file links, optional directory links, symlink cycles
+and workspace boundaries. A matrix exercises invalid traversal, broken links and
+unreadable files, with cleanup and a dependent job observing failure. The
+unreadable fixture requires non-root Linux pools. Windows coverage remains in #21.
+
+The pinned helper retains the order of independent search roots and walks each
+root depth first with sorted directory entries. Parent roots suppress redundant
+child roots. This observed behavior takes precedence over the older ADR's global
+sorting description. The workspace check is lexical: absolute paths outside the
+workspace are ignored, while a matched workspace file link can read its target.
+Directory links require `--follow-symbolic-links`; broken links fail by default
+and are omitted when following links. The Rust implementation uses the same
+pattern order, matching rules and two-stage SHA-256 hashing without adding a
+runtime dependency.
+
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
 expression types, collection equality, formatting, whole contexts, file hashing and
 exclusions, lifecycle state and failed posts, environment-file propagation and

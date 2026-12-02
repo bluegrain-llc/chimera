@@ -170,6 +170,29 @@ class ComparisonTests(unittest.TestCase):
             value["jobs"]["expression-format-failure"]["conclusion"] = "failure"
         self.assertTrue(self.compare(expected, actual)[0])
 
+    def test_hash_suite_requires_success_and_expected_failures(self):
+        expected, actual = snapshot("official"), snapshot("chimera")
+        for value in (expected, actual):
+            value["observations"]["suite"]["version"] = 4
+        with self.assertRaisesRegex(compat.CompatibilityError, "hash-values"):
+            self.compare(expected, actual)
+        for value in (expected, actual):
+            value["observations"].update({key: True for key in compat.REQUIRED_BY_VERSION[4]
+                                          if key not in value["observations"]})
+            value["jobs"].update({"output-finalization-failure": {"conclusion": "failure"},
+                                  "expression-format-failure": {"conclusion": "failure"},
+                                  "hashes": {"conclusion": "success"}})
+            for mode in ("traversal", "broken", "unreadable"):
+                value["jobs"][f"hash-errors ({mode})"] = {"conclusion": "failure"}
+        self.assertTrue(self.compare(expected, actual)[0])
+        expected["jobs"]["hash-errors (broken)"]["conclusion"] = "success"
+        with self.assertRaisesRegex(compat.CompatibilityError, "broken fixture did not fail"):
+            self.compare(expected, actual)
+        expected["jobs"]["hash-errors (broken)"]["conclusion"] = "failure"
+        expected["observations"]["hash-unexpected-broken"] = ""
+        with self.assertRaisesRegex(compat.CompatibilityError, "unexpectedly executed"):
+            self.compare(expected, actual)
+
     def test_unverified_official_version_cannot_pass(self):
         expected = snapshot("official")
         expected["observed_runner_versions"] = ["2.338.3"]

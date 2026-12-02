@@ -36,7 +36,6 @@ bollard = "0.18"
 futures = "0.3"
 tower-http = { version = "0.6", features = ["trace"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-webpki-roots"] }
-glob = "0.3.3"
 libc = "0.2"
 
 [dev-dependencies]

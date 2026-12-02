@@ -1,6 +1,3 @@
-use sha2::{Digest, Sha256};
-use tracing::debug;
-
 use super::ExprContext;
 use super::parser::{BinOp, Expr, PropertySegment};
 use super::value::{Value, ordinal_ignore_case, ordinal_key};
@@ -344,7 +341,7 @@ fn eval_function(name: &str, args: &[Expr], ctx: &Evaluation<'_, '_>) -> Result<
                 patterns.push(eval_inner(arg, ctx)?.to_display());
             }
 
-            hash_files(workspace, &patterns)
+            super::hash_files::calculate(workspace, &patterns).map(Value::String)
         }
 
         _ => Err(format!("unknown function: {name}()")),
@@ -360,52 +357,4 @@ fn check_args(name: &str, args: &[Expr], expected: usize) -> Result<(), String> 
     } else {
         Ok(())
     }
-}
-
-fn hash_files(workspace: &str, patterns: &[String]) -> Result<Value, String> {
-    let workspace_path = std::path::Path::new(workspace);
-    // Like the official runner, only files inside the workspace count, so neither
-    // `../` patterns nor symlinks can hash (and so probe) files elsewhere on the host.
-    let workspace_root = workspace_path
-        .canonicalize()
-        .map_err(|e| format!("failed to resolve workspace '{workspace}': {e}"))?;
-    let mut matched_paths = Vec::new();
-
-    for pattern in patterns {
-        let full_pattern = workspace_path.join(pattern).to_string_lossy().to_string();
-        let entries = glob::glob(&full_pattern)
-            .map_err(|e| format!("invalid glob pattern '{pattern}': {e}"))?;
-
-        for entry in entries {
-            let path = entry.map_err(|e| format!("glob error: {e}"))?;
-            if !path.is_file() {
-                continue;
-            }
-            match path.canonicalize() {
-                Ok(real_path) if real_path.starts_with(&workspace_root) => {
-                    matched_paths.push(path);
-                }
-                _ => {
-                    debug!(path = %path.display(), "hashFiles: ignoring file outside the workspace")
-                }
-            }
-        }
-    }
-
-    if matched_paths.is_empty() {
-        return Ok(Value::String(String::new()));
-    }
-
-    matched_paths.sort();
-    matched_paths.dedup();
-
-    let mut hasher = Sha256::new();
-    for path in &matched_paths {
-        let mut file = std::fs::File::open(path)
-            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-        std::io::copy(&mut file, &mut hasher)
-            .map_err(|e| format!("failed to read '{}': {e}", path.display()))?;
-    }
-
-    Ok(Value::String(format!("{:x}", hasher.finalize())))
 }
