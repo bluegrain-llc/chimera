@@ -143,7 +143,7 @@ async fn exec_and_cancel(
         &sender,
         Duration::from_secs(60),
         &cancel_token,
-        false,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
     .unwrap();
@@ -282,7 +282,7 @@ async fn exec_echo_in_container() {
         &sender,
         Duration::from_secs(30),
         &CancellationToken::new(),
-        false,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
     .unwrap();
@@ -350,7 +350,7 @@ async fn exec_failing_command() {
         &sender,
         Duration::from_secs(30),
         &CancellationToken::new(),
-        false,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
     .unwrap();
@@ -418,7 +418,7 @@ async fn exec_ends_when_a_background_process_holds_the_output() {
         &sender,
         Duration::from_secs(30),
         &CancellationToken::new(),
-        false,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
     .unwrap();
@@ -519,7 +519,7 @@ async fn exec_longer_than_the_drain_grace_succeeds() {
         &sender,
         Duration::from_secs(30),
         &CancellationToken::new(),
-        false,
+        crate::job::execute::ProcessKind::Script,
     )
     .await
     .unwrap();

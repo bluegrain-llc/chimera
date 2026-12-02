@@ -49,6 +49,11 @@ pub struct StepOutcome {
 }
 
 pub struct JobState {
+    pub output_commands: super::output::OutputCommands,
+    pub issue_context: super::issues::IssueContext,
+    pub enhanced_annotations: bool,
+    pub matcher_timeout: Duration,
+    pub deprecate_output_commands: bool,
     pub env: HashMap<String, String>,
     pub path_prepends: Vec<String>,
     pub outputs: HashMap<String, String>,
@@ -91,6 +96,11 @@ impl JobState {
             .get("ACTIONS_STEP_DEBUG")
             .is_some_and(|v| v.eq_ignore_ascii_case("true"));
         Self {
+            output_commands: Default::default(),
+            issue_context: Default::default(),
+            enhanced_annotations: false,
+            matcher_timeout: Duration::from_secs(1),
+            deprecate_output_commands: false,
             env: HashMap::new(),
             path_prepends: Vec::new(),
             outputs: HashMap::new(),
@@ -247,6 +257,12 @@ impl StepConclusion {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum ProcessKind {
+    Script,
+    Action,
+}
+
 #[derive(Debug)]
 pub struct StepResult {
     pub conclusion: StepConclusion,
@@ -287,6 +303,7 @@ struct StepTracker {
     conclusion: ResultsConclusion,
     started_at: Option<String>,
     completed_at: Option<String>,
+    issues: Vec<super::issues::Issue>,
 }
 
 impl StepTracker {
@@ -299,6 +316,7 @@ impl StepTracker {
             conclusion: ResultsConclusion::Unknown,
             started_at: None,
             completed_at: None,
+            issues: Vec::new(),
         }
     }
 
@@ -325,6 +343,36 @@ impl StepTracker {
         self.status = ResultsStatus::Completed;
         self.conclusion = conclusion;
         self.completed_at = Some(format_results_timestamp(Utc::now()));
+    }
+
+    fn to_completion_step(&self) -> super::client::CompletionStepResult {
+        use super::client::CompletionStepResult;
+        CompletionStepResult {
+            external_id: self.id.clone(),
+            number: self.order,
+            name: self.name.clone(),
+            status: match self.status {
+                ResultsStatus::Completed => "completed",
+                ResultsStatus::InProgress => "inProgress",
+                ResultsStatus::Pending => "pending",
+            }
+            .into(),
+            conclusion: match self.conclusion {
+                ResultsConclusion::Success => Some("succeeded"),
+                ResultsConclusion::Failure => Some("failed"),
+                ResultsConclusion::Cancelled => Some("canceled"),
+                ResultsConclusion::Skipped => Some("skipped"),
+                ResultsConclusion::Unknown => None,
+            }
+            .map(str::to_string),
+            started_at: self.started_at.clone(),
+            completed_at: self.completed_at.clone(),
+            annotations: self
+                .issues
+                .iter()
+                .filter_map(|issue| issue.annotation(self.order))
+                .collect(),
+        }
     }
 
     fn to_results_step(&self) -> ResultsStep {
@@ -388,6 +436,7 @@ pub async fn run_host_step(
         log_sender,
         timeout,
         cancel_token,
+        ProcessKind::Script,
     )
     .await;
 
@@ -449,7 +498,6 @@ pub async fn run_container_step(
         None => "/github/workspace".into(),
     };
 
-    let debug_enabled = job_state.debug_enabled;
     let result = crate::docker::exec::docker_exec(
         docker_resources.docker(),
         container_id,
@@ -460,7 +508,7 @@ pub async fn run_container_step(
         log_sender,
         timeout,
         cancel_token,
-        debug_enabled,
+        ProcessKind::Script,
     )
     .await;
 
@@ -489,6 +537,7 @@ pub async fn run_process(
     log_sender: &LogSender,
     timeout: Duration,
     cancel_token: &CancellationToken,
+    kind: ProcessKind,
 ) -> Result<StepResult> {
     let mut child = Command::new(program)
         .args(args)
@@ -506,12 +555,8 @@ pub async fn run_process(
     let stdout = child.stdout.take().context("no stdout")?;
     let stderr = child.stderr.take().context("no stderr")?;
 
-    let processor = OutputProcessor::new(
-        log_sender.clone(),
-        job_state.masks.clone(),
-        job_state.debug_enabled,
-        CommandPolicy::from_env(env),
-    );
+    let processor =
+        OutputProcessor::for_job(log_sender.clone(), job_state, CommandPolicy::from_env(env));
 
     // The official runner parses workflow commands on both streams.
     let stdout_task = spawn_output_reader(stdout, processor.clone());
@@ -546,6 +591,14 @@ pub async fn run_process(
     };
 
     processor.apply_to_job_state(job_state).await;
+    if !status.success() && matches!(kind, ProcessKind::Script) {
+        log_sender
+            .error(format!(
+                "Process completed with exit code {}.",
+                status.code().unwrap_or(-1)
+            ))
+            .await;
+    }
 
     let conclusion = if status.success() && !processor.command_failed() {
         StepConclusion::Succeeded
@@ -779,6 +832,8 @@ pub struct JobExecutionResult {
     pub conclusion: JobConclusion,
     pub outputs: HashMap<String, String>,
     pub environment_url: Option<String>,
+    pub step_results: Vec<super::client::CompletionStepResult>,
+    pub annotations: Vec<super::issues::Annotation>,
 }
 
 /// Run all steps in a job manifest.
@@ -801,6 +856,36 @@ pub async fn run_all_steps(
     add_job_secrets(&masks, manifest, &secrets);
 
     let mut job_state = JobState::new(masks.clone(), secrets, manifest.context_data.clone());
+    job_state.issue_context = super::issues::IssueContext {
+        workspace: workspace.workspace_dir().to_path_buf(),
+        repository: manifest
+            .context_data
+            .get("github")
+            .and_then(|github| github.get("repository"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default()
+            .to_string(),
+        container_paths: docker_resources
+            .map(JobDockerResources::issue_path_mappings)
+            .unwrap_or_default(),
+    };
+    let feature = |name: &str| {
+        manifest.variables.iter().any(|(key, value)| {
+            key.eq_ignore_ascii_case(name) && value.value.eq_ignore_ascii_case("true")
+        })
+    };
+    job_state.matcher_timeout = super::matchers::timeout::matcher_timeout(
+        manifest
+            .variables
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(super::matchers::timeout::TIMEOUT_VARIABLE))
+            .map(|(_, variable)| variable.value.as_str()),
+        std::env::var(super::matchers::timeout::TIMEOUT_VARIABLE)
+            .ok()
+            .as_deref(),
+    );
+    job_state.enhanced_annotations = feature("DistributedTask.EnhancedAnnotations");
+    job_state.deprecate_output_commands = feature("DistributedTask.DeprecateStepOutputCommands");
 
     // Populate the `job` context for expression evaluation
     if let serde_json::Value::Object(ref mut map) = job_state.context_data {
@@ -977,6 +1062,7 @@ pub async fn run_all_steps(
             };
 
             let legacy_log_id = logger.log_id();
+            trackers[tracker_idx].issues = logger.sender().issues();
             logger.finish().await;
 
             let finish_time = format_timeline_timestamp(Utc::now());
@@ -1128,6 +1214,7 @@ pub async fn run_all_steps(
         };
 
         let legacy_log_id = logger.log_id();
+        trackers[idx].issues = logger.sender().issues();
 
         logger.finish().await;
 
@@ -1316,6 +1403,7 @@ pub async fn run_all_steps(
             };
 
             let legacy_log_id = logger.log_id();
+            trackers[tracker_idx].issues = logger.sender().issues();
             logger.finish().await;
 
             let finish_time = format_timeline_timestamp(Utc::now());
@@ -1435,8 +1523,26 @@ pub async fn run_all_steps(
         }
     };
 
+    let mut finalization_issues = Vec::new();
     for message in output_messages {
         let content = job_state.masks.mask(&message);
+        for level in [
+            super::issues::IssueLevel::Error,
+            super::issues::IssueLevel::Warning,
+        ] {
+            if let Some(message) = content.strip_prefix(&format!("##[{}]", level.tag())) {
+                let mut issue = super::issues::Issue::message(level, message.to_string());
+                issue.mask_message(&job_state.masks);
+                if finalization_issues
+                    .iter()
+                    .filter(|previous: &&super::issues::Issue| previous.level == level)
+                    .count()
+                    < 10
+                {
+                    finalization_issues.push(issue);
+                }
+            }
+        }
         warn!(message = %content, "job finalization");
         if let Some(sender) = &job_log_tx
             && sender
@@ -1470,6 +1576,18 @@ pub async fn run_all_steps(
         conclusion,
         outputs: job_outputs,
         environment_url,
+        step_results: trackers
+            .iter()
+            .map(StepTracker::to_completion_step)
+            .collect(),
+        annotations: if feature("actions_send_job_level_annotations") {
+            finalization_issues
+                .iter()
+                .filter_map(|issue| issue.annotation(0))
+                .collect()
+        } else {
+            Vec::new()
+        },
     })
 }
 
@@ -1673,9 +1791,7 @@ pub(super) async fn tolerates_failure(
         Ok(value) => value,
         Err(error) => {
             log_sender
-                .send(format!(
-                    "##[error]Failed to evaluate continue-on-error: {error:#}"
-                ))
+                .error(format!("Failed to evaluate continue-on-error: {error:#}"))
                 .await;
             false
         }
@@ -1697,7 +1813,7 @@ async fn fail_step(
     log_sender: &LogSender,
     error: &anyhow::Error,
 ) -> (StepConclusion, ResultsConclusion) {
-    log_sender.send(format!("##[error]{error:#}")).await;
+    log_sender.error(format!("{error:#}")).await;
     (StepConclusion::Failed, ResultsConclusion::Failure)
 }
 
@@ -1949,6 +2065,7 @@ async fn report_step_started(
                     name: Some(tracker.name.clone()),
                     order: Some(tracker.order),
                     log: None,
+                    issue_summary: None,
                 }],
             )
             .await;
@@ -1994,6 +2111,10 @@ async fn report_step_completed(
                     name: Some(tracker.name.clone()),
                     order: Some(tracker.order),
                     log: Some(TimelineLogRef { id: legacy_log_id }),
+                    issue_summary: Some(super::timeline::IssueSummary::new(
+                        &tracker.issues,
+                        tracker.order,
+                    )),
                 }],
             )
             .await;

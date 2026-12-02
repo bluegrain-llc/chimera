@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use super::issues::{Issue, IssueLevel};
+
 /// Opt-in env var that re-enables `set-env` / `add-path` (CVE-2020-15228), matching the official runner.
 pub const ALLOW_UNSECURE_COMMANDS_ENV: &str = "ACTIONS_ALLOW_UNSECURE_COMMANDS";
 
@@ -33,8 +35,10 @@ pub enum WorkflowCommand {
     AddPath(String),
     AddMask(String),
     Debug(String),
-    Warning(String),
-    Error(String),
+    Issue(Issue),
+    Echo(String),
+    AddMatcher(String),
+    RemoveMatcher { owner: String, file: String },
     Group(String),
     EndGroup,
     SaveState { name: String, value: String },
@@ -83,74 +87,126 @@ pub fn is_weak_stop_token(token: &str) -> bool {
             .any(|command| command.eq_ignore_ascii_case(token))
 }
 
-/// Whether `line` is the `::TOKEN::` command that resumes processing after `stop-commands`.
-/// Like the official runner, the name is matched case-insensitively and anything
-/// after the closing `::` is ignored.
+/// Both command syntaxes register the stop token as a temporary command name.
 pub fn resumes_commands(line: &str, token: &str) -> bool {
-    split_command(line.trim_start()).is_some_and(|(name, _, _)| name.eq_ignore_ascii_case(token))
+    split_command(line, |name| {
+        name.eq_ignore_ascii_case(token) || is_registered(name)
+    })
+    .is_some_and(|command| command.name.eq_ignore_ascii_case(token))
 }
 
-/// Parse a workflow command from a line of stdout.
-/// Format: `::command-name param=value::message`
+/// Parse every registered public command, including malformed command arguments.
+/// The handler reports invalid arguments as a command failure, rather than
+/// accidentally treating a recognized but invalid command as ordinary output.
 pub fn parse_command(line: &str) -> Option<WorkflowCommand> {
-    let (cmd_name, params, message) = split_command(line)?;
-    let message = unescape_data(message);
-
-    match cmd_name {
-        "set-output" => {
-            let name = extract_param(params?, "name")?;
-            Some(WorkflowCommand::SetOutput {
-                name,
-                value: message,
-            })
+    let command = split_command(line, is_registered)?;
+    let mut properties = command.properties;
+    let name = properties.remove("name").unwrap_or_default();
+    let message = command.data;
+    Some(match command.name.to_ascii_lowercase().as_str() {
+        "set-output" => WorkflowCommand::SetOutput {
+            name,
+            value: message,
+        },
+        "set-env" => WorkflowCommand::SetEnv {
+            name,
+            value: message,
+        },
+        "save-state" => WorkflowCommand::SaveState {
+            name,
+            value: message,
+        },
+        "add-path" => WorkflowCommand::AddPath(message),
+        "add-mask" => WorkflowCommand::AddMask(message),
+        "debug" => WorkflowCommand::Debug(message),
+        "warning" | "error" | "notice" => {
+            let level = match command.name.to_ascii_lowercase().as_str() {
+                "warning" => IssueLevel::Warning,
+                "notice" => IssueLevel::Notice,
+                _ => IssueLevel::Error,
+            };
+            // `name` is an ordinary annotation property, not a handler argument.
+            if !name.is_empty() {
+                properties.insert("name".into(), name);
+            }
+            WorkflowCommand::Issue(Issue::new(level, message, properties))
         }
-        "set-env" => {
-            let name = extract_param(params?, "name")?;
-            Some(WorkflowCommand::SetEnv {
-                name,
-                value: message,
-            })
-        }
-        "add-path" => Some(WorkflowCommand::AddPath(message)),
-        "add-mask" => Some(WorkflowCommand::AddMask(message)),
-        "debug" => Some(WorkflowCommand::Debug(message)),
-        "warning" => Some(WorkflowCommand::Warning(message)),
-        "error" => Some(WorkflowCommand::Error(message)),
-        "group" => Some(WorkflowCommand::Group(message)),
-        "endgroup" => Some(WorkflowCommand::EndGroup),
-        "stop-commands" => Some(WorkflowCommand::StopCommands(message)),
-        "save-state" => {
-            let name = extract_param(params?, "name")?;
-            Some(WorkflowCommand::SaveState {
-                name,
-                value: message,
-            })
-        }
-        _ => None,
-    }
+        "echo" => WorkflowCommand::Echo(message),
+        "add-matcher" => WorkflowCommand::AddMatcher(message),
+        "remove-matcher" => WorkflowCommand::RemoveMatcher {
+            owner: properties.remove("owner").unwrap_or_default(),
+            file: message,
+        },
+        "group" => WorkflowCommand::Group(message),
+        "endgroup" => WorkflowCommand::EndGroup,
+        "stop-commands" => WorkflowCommand::StopCommands(message),
+        _ => return None,
+    })
 }
 
-/// Splits `::name params::message` into its three parts.
-fn split_command(line: &str) -> Option<(&str, Option<&str>, &str)> {
+struct ParsedCommand<'a> {
+    name: &'a str,
+    properties: HashMap<String, String>,
+    data: String,
+}
+
+fn is_registered(name: &str) -> bool {
+    REGISTERED_COMMANDS
+        .iter()
+        .any(|registered| name.eq_ignore_ascii_case(registered))
+}
+
+fn split_command(line: &str, registered: impl Fn(&str) -> bool) -> Option<ParsedCommand<'_>> {
     let line = line.trim_end_matches(['\r', '\n']);
-    let rest = line.strip_prefix("::")?;
-    let (command_part, message) = rest.split_once("::")?;
-
-    match command_part.split_once(' ') {
-        Some((name, params)) => Some((name, Some(params), message)),
-        None => Some((command_part, None, message)),
-    }
-}
-
-fn extract_param(params: &str, key: &str) -> Option<String> {
-    let prefix = format!("{key}=");
-    for part in params.split(',') {
-        let part = part.trim();
-        if let Some(value) = part.strip_prefix(&prefix) {
-            return Some(unescape_property(value));
+    if let Some(rest) = line.trim_start().strip_prefix("::")
+        && let Some((info, data)) = rest.split_once("::")
+    {
+        let (name, params) = info.split_once(' ').unwrap_or((info, ""));
+        if registered(name) {
+            return Some(ParsedCommand {
+                name,
+                properties: parse_properties(params.trim(), ',', unescape_property),
+                data: unescape_data(data),
+            });
         }
     }
-    None
+    let (_, rest) = line.split_once("##[")?;
+    let (info, data) = rest.split_once(']')?;
+    let (name, params) = info.split_once(' ').unwrap_or((info, ""));
+    if !registered(name) {
+        return None;
+    }
+    Some(ParsedCommand {
+        name,
+        properties: parse_properties(params, ';', unescape_legacy),
+        data: unescape_legacy(data),
+    })
+}
+
+fn parse_properties(
+    params: &str,
+    separator: char,
+    unescape: fn(&str) -> String,
+) -> HashMap<String, String> {
+    let mut properties = HashMap::new();
+    for property in params.split(separator).filter(|part| !part.is_empty()) {
+        if let Some((key, value)) = property.split_once('=')
+            && !key.is_empty()
+            && !value.is_empty()
+        {
+            properties.insert(key.to_ascii_lowercase(), unescape(value));
+        }
+    }
+    properties
+}
+
+fn unescape_legacy(value: &str) -> String {
+    value
+        .replace("%3B", ";")
+        .replace("%0D", "\r")
+        .replace("%0A", "\n")
+        .replace("%5D", "]")
+        .replace("%25", "%")
 }
 
 /// Reverses the escaping `@actions/core` applies to a command's message, without

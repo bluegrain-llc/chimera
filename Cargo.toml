@@ -37,6 +37,7 @@ futures = "0.3"
 tower-http = { version = "0.6", features = ["trace"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-webpki-roots"] }
 libc = "0.2"
+fancy-regex = "0.20.2"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full", "test-util"] }

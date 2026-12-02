@@ -45,13 +45,25 @@ fn parse_debug() {
 #[test]
 fn parse_warning() {
     let cmd = parse_command("::warning::something fishy").unwrap();
-    assert_eq!(cmd, WorkflowCommand::Warning("something fishy".into()));
+    assert_eq!(
+        cmd,
+        WorkflowCommand::Issue(crate::job::issues::Issue::message(
+            crate::job::issues::IssueLevel::Warning,
+            "something fishy".into()
+        ))
+    );
 }
 
 #[test]
 fn parse_error() {
     let cmd = parse_command("::error::oh no").unwrap();
-    assert_eq!(cmd, WorkflowCommand::Error("oh no".into()));
+    assert_eq!(
+        cmd,
+        WorkflowCommand::Issue(crate::job::issues::Issue::message(
+            crate::job::issues::IssueLevel::Error,
+            "oh no".into()
+        ))
+    );
 }
 
 #[test]
@@ -89,7 +101,13 @@ fn malformed_returns_none() {
     // Unknown command
     assert!(parse_command("::unknown-command::value").is_none());
     // set-output without name param
-    assert!(parse_command("::set-output::value").is_none());
+    assert_eq!(
+        parse_command("::set-output::value"),
+        Some(WorkflowCommand::SetOutput {
+            name: String::new(),
+            value: "value".into(),
+        })
+    );
 }
 
 #[test]
@@ -243,4 +261,34 @@ fn properties_unescape_their_delimiters() {
             value: "value".into(),
         })
     );
+}
+
+#[test]
+fn parses_both_syntaxes_and_last_property_wins_without_extra_unescaping() {
+    for line in [
+        "   ::SeT-OuTpUt NAME=first,name=last%253A::value%250A",
+        "prefix ##[SeT-OuTpUt NAME=first;name=last%253A]value%250A",
+    ] {
+        assert_eq!(
+            parse_command(line),
+            Some(WorkflowCommand::SetOutput {
+                name: "last%3A".into(),
+                value: "value%0A".into(),
+            })
+        );
+    }
+    assert!(
+        matches!(parse_command("::NOTICE file=a.rs,LiNe=2,TiTlE=title::message"),
+        Some(WorkflowCommand::Issue(issue)) if issue.level==crate::job::issues::IssueLevel::Notice
+        && issue.data["file"]=="a.rs" && issue.data["line"]=="2" && issue.data["title"]=="title")
+    );
+    assert_eq!(
+        parse_command("##[echo]ON"),
+        Some(WorkflowCommand::Echo("ON".into()))
+    );
+    assert!(matches!(
+        parse_command("::unknown::##[warning]legacy"),
+        Some(WorkflowCommand::Issue(_))
+    ));
+    assert!(resumes_commands("prefix ##[TOKEN]data", "token"));
 }

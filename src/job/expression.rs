@@ -256,3 +256,8 @@ mod expression_test;
 #[cfg(test)]
 #[path = "expression/compat_test.rs"]
 mod compat_test;
+
+/// Share the native ordinal comparison with command and matcher owners.
+pub(crate) fn eq_ignore_case(left: &str, right: &str) -> bool {
+    value::ordinal_ignore_case(left, right).is_eq()
+}

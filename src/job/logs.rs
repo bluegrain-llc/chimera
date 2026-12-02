@@ -1,4 +1,7 @@
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use super::issues::{Issue, IssueLevel};
 
 use chrono::Utc;
 use tokio::sync::mpsc;
@@ -21,6 +24,9 @@ pub struct LogSender {
     job_tx: Option<mpsc::Sender<LogLine>>,
     masks: SecretMasker,
     feed: Option<(super::live_feed::FeedSender, String)>,
+    issues: Arc<Mutex<Vec<Issue>>>,
+    line_count: Arc<AtomicU64>,
+    send_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl LogSender {
@@ -31,10 +37,22 @@ impl LogSender {
             job_tx: None,
             masks,
             feed: None,
+            issues: Default::default(),
+            line_count: Default::default(),
+            send_lock: Default::default(),
         }
     }
 
     pub async fn send(&self, content: String) {
+        let _guard = self.send_lock.lock().await;
+        self.write(content).await;
+    }
+
+    async fn write(&self, content: String) -> u64 {
+        let number = self
+            .line_count
+            .fetch_add(content.split('\n').count() as u64, Ordering::Relaxed)
+            + 1;
         let masked = self.masks.mask(&content);
         if let Some((ref feed, ref step_id)) = self.feed {
             feed.send(step_id, &masked).await;
@@ -51,6 +69,52 @@ impl LogSender {
         if self.tx.send(line).await.is_err() {
             warn!("log channel closed, dropping line");
         }
+        number
+    }
+
+    pub fn issues(&self) -> Vec<Issue> {
+        self.issues
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    pub async fn issue(&self, mut issue: Issue, log_override: Option<&str>) {
+        let _guard = self.send_lock.lock().await;
+        issue.mask_message(&self.masks);
+        let log_message = log_override
+            .filter(|message| !message.is_empty())
+            .unwrap_or(&issue.message);
+        if !log_message.is_empty() {
+            let number = self
+                .write(format!("##[{}]{log_message}", issue.level.tag()))
+                .await;
+            issue
+                .data
+                .insert("logFileLineNumber".into(), number.to_string());
+        }
+        let mut issues = self
+            .issues
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if issues
+            .iter()
+            .filter(|previous| previous.level == issue.level)
+            .count()
+            < 10
+        {
+            issues.push(issue);
+        }
+    }
+
+    pub async fn error(&self, message: String) {
+        self.issue(Issue::message(IssueLevel::Error, message), None)
+            .await;
+    }
+
+    pub async fn warning(&self, message: String) {
+        self.issue(Issue::message(IssueLevel::Warning, message), None)
+            .await;
     }
 
     pub async fn send_banner(&self, runner_name: &str, container_mode: bool) {
@@ -128,6 +192,9 @@ impl StepLogger {
             job_tx,
             masks,
             feed,
+            issues: Default::default(),
+            line_count: Default::default(),
+            send_lock: Default::default(),
         };
         let target = BlobTarget::Step {
             plan_id,
@@ -162,6 +229,9 @@ impl StepLogger {
             job_tx: None,
             masks,
             feed,
+            issues: Default::default(),
+            line_count: Default::default(),
+            send_lock: Default::default(),
         };
         let handle = tokio::spawn(vss_upload_task(client, plan_id.to_string(), log_id, rx));
         Self::Legacy {
@@ -212,6 +282,9 @@ impl StepLogger {
             job_tx: None,
             masks,
             feed: None,
+            issues: Default::default(),
+            line_count: Default::default(),
+            send_lock: Default::default(),
         };
         let handle = tokio::spawn(simple_log_collector(rx));
         Self::Results { sender, handle }

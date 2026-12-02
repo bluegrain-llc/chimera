@@ -223,8 +223,7 @@ impl JobClient {
         job_id: &str,
         conclusion: JobConclusion,
         outputs: &serde_json::Value,
-        step_results: &[CompletionStepResult],
-        environment_url: Option<&str>,
+        metadata: CompletionMetadata<'_>,
     ) -> Result<()> {
         let token = self.job_token()?;
         let url = format!("{}/completejob", self.server_url.trim_end_matches('/'));
@@ -239,12 +238,15 @@ impl JobClient {
             "jobId": job_id,
             "conclusion": api_conclusion,
             "outputs": outputs,
-            "stepResults": step_results,
+            "stepResults": metadata.step_results,
         });
 
         // Match CompleteJobRequest.EmitDefaultValue=false: omit an absent URL,
         // but preserve an explicitly evaluated empty string.
-        if let Some(url) = environment_url {
+        if !metadata.annotations.is_empty() {
+            body["annotations"] = serde_json::to_value(metadata.annotations)?;
+        }
+        if let Some(url) = metadata.environment_url {
             body["environmentUrl"] = serde_json::Value::String(url.to_string());
         }
 
@@ -744,9 +746,17 @@ impl std::fmt::Display for JobConclusion {
     }
 }
 
+#[derive(Default)]
+pub struct CompletionMetadata<'a> {
+    pub step_results: &'a [CompletionStepResult],
+    pub annotations: &'a [super::issues::Annotation],
+    pub environment_url: Option<&'a str>,
+}
+
 /// Step result included in the /completejob request body.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct CompletionStepResult {
+    pub annotations: Vec<super::issues::Annotation>,
     pub external_id: String,
     pub number: u32,
     pub name: String,

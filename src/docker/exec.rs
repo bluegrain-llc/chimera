@@ -39,7 +39,7 @@ pub async fn docker_exec(
     log_sender: &LogSender,
     timeout: Duration,
     cancel_token: &CancellationToken,
-    debug_enabled: bool,
+    kind: crate::job::execute::ProcessKind,
 ) -> Result<StepResult> {
     let marker = exec_marker();
     let env_list: Vec<String> = env
@@ -72,13 +72,8 @@ pub async fn docker_exec(
         anyhow::bail!("docker exec did not return attached output");
     };
 
-    let processor = OutputProcessor::new(
-        log_sender.clone(),
-        job_state.masks.clone(),
-        debug_enabled,
-        CommandPolicy::from_env(env),
-    );
-
+    let processor =
+        OutputProcessor::for_job(log_sender.clone(), job_state, CommandPolicy::from_env(env));
     let stream_processor = processor.clone();
     let stream_task = tokio::spawn(async move {
         process_docker_output(output, &stream_processor).await;
@@ -142,6 +137,11 @@ pub async fn docker_exec(
         .context("inspecting docker exec result")?;
 
     let exit_code = inspect.exit_code.unwrap_or(-1);
+    if exit_code != 0 && matches!(kind, crate::job::execute::ProcessKind::Script) {
+        log_sender
+            .error(format!("Process completed with exit code {exit_code}."))
+            .await;
+    }
     let conclusion = if exit_code == 0 && !processor.command_failed() {
         StepConclusion::Succeeded
     } else {
@@ -173,7 +173,13 @@ async fn stop_exec(
     .unwrap_or_else(|_| Err(anyhow!("killing them timed out")));
     if let Err(e) = killed {
         warn!(error = %e, "could not kill the step's processes, they keep running until the job container is removed");
-        log_sender.send(processes_left_running_warning(&e)).await;
+        log_sender
+            .warning(
+                processes_left_running_warning(&e)
+                    .trim_start_matches("##[warning]")
+                    .to_string(),
+            )
+            .await;
         return;
     }
 

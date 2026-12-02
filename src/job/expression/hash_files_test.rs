@@ -297,10 +297,10 @@ fn unreadable_matching_files_fail_and_unmatched_directories_are_not_opened() {
         return;
     }
     let dir = fixture();
-    fs::set_permissions(dir.path().join("b.txt"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(dir.path().join("b.txt"), fs::Permissions::from_mode(0o0)).unwrap();
     assert!(hash(dir.path(), &["b.txt"]).is_err());
     assert_eq!(hash(dir.path(), &["a.txt"]).unwrap(), A);
-    fs::set_permissions(dir.path().join("dir"), fs::Permissions::from_mode(0)).unwrap();
+    fs::set_permissions(dir.path().join("dir"), fs::Permissions::from_mode(0o0)).unwrap();
     assert_eq!(hash(dir.path(), &["a.txt"]).unwrap(), A);
     assert!(hash(dir.path(), &["dir"]).is_err());
     fs::set_permissions(dir.path().join("dir"), fs::Permissions::from_mode(0o700)).unwrap();

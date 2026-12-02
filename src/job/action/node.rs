@@ -94,7 +94,7 @@ pub async fn run_node_action(
             log_sender,
             timeout,
             cancel_token,
-            job_state.debug_enabled,
+            crate::job::execute::ProcessKind::Action,
         )
         .await;
 
@@ -126,6 +126,7 @@ pub async fn run_node_action(
         log_sender,
         timeout,
         cancel_token,
+        crate::job::execute::ProcessKind::Action,
     )
     .await;
 
