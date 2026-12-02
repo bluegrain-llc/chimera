@@ -1,0 +1,11 @@
+name: File command lifecycle fixture
+inputs:
+  marker:
+    required: true
+  malformed:
+    default: 'false'
+runs:
+  using: node24
+  pre: pre.cjs
+  main: main.cjs
+  post: post.cjs
