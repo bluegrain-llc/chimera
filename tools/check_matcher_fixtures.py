@@ -59,6 +59,17 @@ def check_fixtures(command):
             if not matched:
                 raise RuntimeError(f"Native {kind} result changed: {case}; observed: {response}")
         counts[kind] = len(requests)
+    colors = [
+        ("\x1b[31mwarning\x1b[0m", "\x1b[31mwarning\x1b[0m"),
+        ("3[31m", "3[31m"),
+        ("\x1b[0m 3[31mwarning", "\x1b[0m 3[31mwarning"),
+        ("\0" + "33[31mwarning", "warning"),
+        ("\x1b[0m \0" + "33[31mwarning", "\x1b[0m warning"),
+    ]
+    responses = invoke(command, [{"op": "outputColor", "line": line} for line, _ in colors])
+    if responses != [{"ok": True, "result": expected} for _, expected in colors]:
+        raise RuntimeError(f"Native output color stripping changed: {responses}")
+    counts["output_color"] = len(colors)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")

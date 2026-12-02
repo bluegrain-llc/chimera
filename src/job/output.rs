@@ -401,11 +401,8 @@ impl OutputProcessor {
 }
 
 fn strip_ansi(line: &str) -> String {
-    // v2.338.2 checks for ESC[ but its regex \x0033\[ matches NUL + "33[".
+    // Both C# "\033[" and its regex \x0033\[ match NUL + "33[" in v2.338.2.
     // Preserve that observable behavior until the pinned reference changes.
-    if !line.contains("\u{1b}[") {
-        return line.to_owned();
-    }
     let mut result = String::new();
     let mut remaining = line;
     while let Some(index) = remaining.find("\0\x33\x33[") {

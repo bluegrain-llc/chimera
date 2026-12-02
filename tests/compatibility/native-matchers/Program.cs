@@ -13,9 +13,12 @@ while ((line=Console.ReadLine())!=null) {
         switch ((string?)input["op"]) {
             case "version": result=new { runtime=RuntimeInformation.FrameworkDescription, worker=typeof(IssueMatcher).Assembly.FullName, probeVersion=2, operations=new[]{"regex","matcher","command","timespan","casefold","blocks","configText","configFile","outputColor"} };break;
             case "outputColor": {
-                var regex=(Regex)typeof(GitHub.Runner.Worker.Handlers.OutputManager).GetField("_colorCodeRegex",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static)!.GetValue(null)!;
+                var type=typeof(GitHub.Runner.Worker.Handlers.OutputManager);
+                var flags=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Static;
+                var regex=(Regex)type.GetField("_colorCodeRegex",flags)!.GetValue(null)!;
+                var prefix=(string)type.GetField("_colorCodePrefix",flags)!.GetRawConstantValue()!;
                 var text=(string)input["line"]!;
-                result=text.Contains("\u001b[")?regex.Replace(text,string.Empty):text;
+                result=text.Contains(prefix)?regex.Replace(text,string.Empty):text;
                 break;
             }
             case "casefold": {

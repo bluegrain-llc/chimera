@@ -13,6 +13,7 @@ fn color_stripping_preserves_the_pinned_runner_regex_behavior() {
     for (input, expected) in [
         ("\u{1b}[31mwarning\u{1b}[0m", "\u{1b}[31mwarning\u{1b}[0m"),
         ("3[31m", "3[31m"),
+        ("\0\x33\x33[31mwarning", "warning"),
         ("\u{1b}[0m 3[31mwarning", "\u{1b}[0m 3[31mwarning"),
         ("\u{1b}[0m \0\x33\x33[31mwarning", "\u{1b}[0m warning"),
     ] {
