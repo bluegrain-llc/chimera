@@ -41,7 +41,8 @@ async fn preserves_locations_titles_levels_and_publishes_completion_annotations(
         .await
         .unwrap();
     assert_eq!(result.conclusion, JobConclusion::Succeeded);
-    assert_eq!(result.step_results.len(), 1);
+    assert_eq!(result.step_results.len(), 2);
+    assert_eq!(result.step_results[1].name, "Complete job");
     let annotations = &result.step_results[0].annotations;
     assert_eq!(annotations.len(), 3);
     let notice = annotations
@@ -68,11 +69,13 @@ async fn preserves_locations_titles_levels_and_publishes_completion_annotations(
         .flat_map(|body| body["value"].as_array().cloned().unwrap_or_default())
         .filter(|record| record["state"] == 2)
         .collect();
-    assert_eq!(timeline.len(), 1);
+    assert_eq!(timeline.len(), 2);
     assert_eq!(timeline[0]["noticeCount"], 1);
     assert_eq!(timeline[0]["warningCount"], 1);
     assert_eq!(timeline[0]["errorCount"], 1);
     assert_eq!(timeline[0]["issues"].as_array().unwrap().len(), 3);
+    assert_eq!(timeline[1]["name"], "Complete job");
+    assert_eq!(timeline[1]["errorCount"], 0);
     Mock::given(method("POST"))
         .and(path("/completejob"))
         .respond_with(ResponseTemplate::new(200))
@@ -291,4 +294,42 @@ async fn script_exit_errors_are_published_but_error_commands_alone_do_not_fail()
             .collect::<Vec<_>>(),
         ["diagnostic", "Process completed with exit code 7."]
     );
+}
+
+#[tokio::test]
+async fn finalization_errors_use_a_task_record_even_without_job_annotation_feature() {
+    let mut env = TestEnv::setup().await;
+    let mut manifest = manifest_with_steps(vec![], &env.mock_server.uri());
+    manifest.actions_environment = Some(
+        serde_json::from_value(json!({
+            "name":"preview", "url":{"type":3,"expr":"fromJSON('broken')"}
+        }))
+        .unwrap(),
+    );
+    env.configure_from_manifest(&manifest);
+
+    let result = env
+        .run_result_with_cancel(&manifest, JobCancel::new())
+        .await
+        .unwrap();
+
+    assert_eq!(result.conclusion, JobConclusion::Failed);
+    assert!(result.annotations.is_empty());
+    let step = &result.step_results[0];
+    assert_eq!(step.name, "Complete job");
+    assert_eq!(step.conclusion.as_deref(), Some("failed"));
+    assert_eq!(step.annotations.len(), 2);
+    assert_eq!(
+        step.annotations[0].message,
+        "Failed to evaluate environment url"
+    );
+    let requests = env.mock_server.received_requests().await.unwrap();
+    let completed = requests
+        .iter()
+        .filter_map(|request| serde_json::from_slice::<Value>(&request.body).ok())
+        .flat_map(|body| body["value"].as_array().cloned().unwrap_or_default())
+        .find(|record| record["id"] == step.external_id && record["state"] == 2)
+        .unwrap();
+    assert_eq!(completed["errorCount"], 2);
+    assert_eq!(completed["issues"].as_array().unwrap().len(), 2);
 }

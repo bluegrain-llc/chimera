@@ -315,7 +315,7 @@ async fn remote_pre_registers_cleanup_even_when_no_main_runs() {
             .iter()
             .map(|r| r["order"].as_u64().unwrap())
             .collect::<Vec<_>>(),
-        [1, 2, 3, 4, 5, 6, 7]
+        [1, 2, 3, 4, 5, 6, 7, 8]
     );
     assert_eq!(completed[0]["name"], "Pre Run acme/first");
 }

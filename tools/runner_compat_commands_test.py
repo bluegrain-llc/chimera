@@ -16,6 +16,17 @@ def snapshot():
             {"annotation_level":"failure","message":"detail"}]}
     jobs["command-invalid (output)"]["annotations"].append({
         "annotation_level":"warning", "message":"The `set-output` command is deprecated and will be disabled soon."})
+    for name, primary in (
+        ("output-finalization-failure", "Fail to evaluate job outputs"),
+        ("deployment-values (malformed)", "Failed to evaluate environment url"),
+        ("deployment-values (object)", "Failed to evaluate environment url"),
+    ):
+        jobs[name] = {"annotations":[{"annotation_level":"failure", "message":message} for message in [primary,"detail"]]}
+    for name, message in (
+        ("output-filtering", "Skip output 'secret' since it may contain secret."),
+        ("deployment-values (masked)", "Skip setting environment url as environment 'preview' may contain secret."),
+    ):
+        jobs[name] = {"annotations":[{"annotation_level":"warning", "message":message}]}
     return {"jobs":jobs,"observations":{
         "command-values":{"LEGACY":"visible","OBSERVED":"resumed","IGNORED":"hidden", "LOCAL_IGNORED":"", "LOCAL_RESUMED":"visible"},
         "command-opt-in":"allowed","command-results":copy.deepcopy(commands.EXPECTED_RESULTS),
@@ -24,7 +35,7 @@ def snapshot():
 
 class CommandAcceptanceTests(unittest.TestCase):
     def test_complete_synthetic_evidence_is_accepted(self):
-        self.assertEqual(commands.validate(snapshot()), {"control_annotations":16,"capped_annotations":10,"invalid_cases":5})
+        self.assertEqual(commands.validate(snapshot()), {"control_annotations":16,"capped_annotations":10,"invalid_cases":5,"finalization_cases":5})
 
     def test_missing_transport_fails_even_when_job_conclusions_match(self):
         value = snapshot()
@@ -79,4 +90,10 @@ class CommandAcceptanceTests(unittest.TestCase):
         value["jobs"]["command-invalid (echo)"]["annotations"].append({
             "annotation_level":"warning", "message":"unexpected warning"})
         with self.assertRaisesRegex(commands.CommandValidationError,"deprecation diagnostics"):
+            commands.validate(value)
+
+    def test_finalization_diagnostics_must_reach_github_annotations(self):
+        value = snapshot()
+        value["jobs"]["deployment-values (object)"]["annotations"] = []
+        with self.assertRaisesRegex(commands.CommandValidationError,"Finalization error annotations"):
             commands.validate(value)

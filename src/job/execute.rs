@@ -1454,6 +1454,47 @@ pub async fn run_all_steps(
         job_failed,
         job_cancelled || cancel.is_requested(),
     );
+    let finalization_idx = trackers.len();
+    let finalization_order = trackers
+        .iter()
+        .map(|step| step.order)
+        .max()
+        .unwrap_or(0)
+        .saturating_add(1);
+    trackers.push(StepTracker {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: "Complete job".into(),
+        order: finalization_order,
+        status: ResultsStatus::Pending,
+        conclusion: ResultsConclusion::Unknown,
+        started_at: None,
+        completed_at: None,
+        issues: Vec::new(),
+    });
+    trackers[finalization_idx].mark_started();
+    let finalization_start = format_timeline_timestamp(Utc::now());
+    report_step_started(
+        use_results,
+        job_client,
+        manifest,
+        &trackers,
+        finalization_idx,
+        &finalization_start,
+    )
+    .await;
+    let finalization_logger = create_step_logger(
+        use_results,
+        job_client,
+        &manifest.plan.plan_id,
+        &manifest.plan.job_id,
+        &trackers[finalization_idx].id,
+        "Complete job",
+        job_state.masks.clone(),
+        feed_sender,
+        job_log_tx.as_ref(),
+    )
+    .await;
+    let finalization_sender = finalization_logger.sender();
     let mut output_env = base_env.clone();
     output_env.extend(job_state.env.clone());
     let output_context = ExprContext::new(
@@ -1470,7 +1511,8 @@ pub async fn run_all_steps(
         Ok(outputs) => outputs,
         Err(error) => {
             job_failed = true;
-            output_messages.push(format!("##[error]Fail to evaluate job outputs: {error:#}"));
+            output_messages.push("##[error]Fail to evaluate job outputs".into());
+            output_messages.push(format!("##[error]{error:#}"));
             HashMap::new()
         }
     };
@@ -1523,39 +1565,41 @@ pub async fn run_all_steps(
         }
     };
 
-    let mut finalization_issues = Vec::new();
     for message in output_messages {
         let content = job_state.masks.mask(&message);
-        for level in [
-            super::issues::IssueLevel::Error,
-            super::issues::IssueLevel::Warning,
-        ] {
-            if let Some(message) = content.strip_prefix(&format!("##[{}]", level.tag())) {
-                let mut issue = super::issues::Issue::message(level, message.to_string());
-                issue.mask_message(&job_state.masks);
-                if finalization_issues
-                    .iter()
-                    .filter(|previous: &&super::issues::Issue| previous.level == level)
-                    .count()
-                    < 10
-                {
-                    finalization_issues.push(issue);
-                }
-            }
-        }
-        warn!(message = %content, "job finalization");
-        if let Some(sender) = &job_log_tx
-            && sender
-                .send(LogLine {
-                    timestamp: Utc::now(),
-                    content,
-                })
-                .await
-                .is_err()
-        {
-            warn!("job log channel closed before output finalization");
+        if let Some(message) = content.strip_prefix("##[error]") {
+            finalization_sender.error(message.to_string()).await;
+        } else if let Some(message) = content.strip_prefix("##[warning]") {
+            finalization_sender.warning(message.to_string()).await;
+        } else {
+            finalization_sender.send(content).await;
         }
     }
+    let finalization_issues = finalization_sender.issues();
+    let finalization_conclusion = if finalization_issues
+        .iter()
+        .any(|issue| issue.level == super::issues::IssueLevel::Error)
+    {
+        ResultsConclusion::Failure
+    } else {
+        ResultsConclusion::Success
+    };
+    trackers[finalization_idx].issues = finalization_issues;
+    trackers[finalization_idx].mark_completed(finalization_conclusion);
+    let finalization_log_id = finalization_logger.log_id();
+    finalization_logger.finish().await;
+    report_step_completed(
+        use_results,
+        job_client,
+        manifest,
+        &trackers,
+        finalization_idx,
+        &finalization_start,
+        &format_timeline_timestamp(Utc::now()),
+        finalization_conclusion,
+        finalization_log_id,
+    )
+    .await;
 
     // Include finalization diagnostics before sealing the downloadable job log.
     drop(job_log_tx);
@@ -1580,14 +1624,7 @@ pub async fn run_all_steps(
             .iter()
             .map(StepTracker::to_completion_step)
             .collect(),
-        annotations: if feature("actions_send_job_level_annotations") {
-            finalization_issues
-                .iter()
-                .filter_map(|issue| issue.annotation(0))
-                .collect()
-        } else {
-            Vec::new()
-        },
+        annotations: Vec::new(),
     })
 }
 

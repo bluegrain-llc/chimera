@@ -289,6 +289,24 @@ async fn finalization_diagnostics_are_masked_and_uploaded_before_job_log_is_seal
                 JobConclusion::Succeeded
             }
         );
+        let finalization = result
+            .step_results
+            .iter()
+            .find(|step| step.name == "Complete job")
+            .unwrap();
+        assert_eq!(finalization.status, "completed");
+        assert_eq!(
+            finalization.conclusion.as_deref(),
+            Some(if invalid { "failed" } else { "succeeded" })
+        );
+        assert_eq!(finalization.annotations.len(), if invalid { 2 } else { 1 });
+        assert!(
+            finalization
+                .annotations
+                .iter()
+                .all(|annotation| !annotation.message.contains("synthetic-private-deployment"))
+        );
+        assert!(result.annotations.is_empty());
         let requests = env.mock_server.received_requests().await.unwrap();
         let content = requests
             .iter()

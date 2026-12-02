@@ -86,4 +86,21 @@ def validate(snapshot):
     for name in ("commands", "command-caps", "command-opt-in", "command-isolation"):
         if jobs[name]["conclusion"] != "success":
             raise CommandValidationError(f"Error annotations incorrectly failed job: {name}")
-    return {"control_annotations":len(expected), "capped_annotations":len(caps), "invalid_cases":5}
+    for name, primary in (
+        ("output-finalization-failure", "Fail to evaluate job outputs"),
+        ("deployment-values (malformed)", "Failed to evaluate environment url"),
+        ("deployment-values (object)", "Failed to evaluate environment url"),
+    ):
+        annotations = jobs[name]["annotations"]
+        if (len(annotations) != 2 or any(a["annotation_level"] != "failure" for a in annotations) or
+                sum(a["message"] == primary for a in annotations) != 1):
+            raise CommandValidationError(f"Finalization error annotations differ: {name}")
+    for name, prefix in (
+        ("output-filtering", "Skip output 'secret' since it may contain secret."),
+        ("deployment-values (masked)", "Skip setting environment url as environment '"),
+    ):
+        annotations = jobs[name]["annotations"]
+        if (len(annotations) != 1 or annotations[0]["annotation_level"] != "warning" or
+                not annotations[0]["message"].startswith(prefix)):
+            raise CommandValidationError(f"Finalization warning annotations differ: {name}")
+    return {"control_annotations":len(expected), "capped_annotations":len(caps), "invalid_cases":5, "finalization_cases":5}
