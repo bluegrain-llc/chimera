@@ -9,10 +9,23 @@ use crate::utils::format_results_timestamp;
 #[derive(serde::Deserialize)]
 struct SummaryUploadUrl {
     summary_url: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_size")]
     soft_size_limit: u64,
     #[serde(default)]
     blob_storage_type: String,
+}
+
+fn deserialize_size<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Size {
+        Number(u64),
+        String(String),
+    }
+    match <Size as serde::Deserialize>::deserialize(deserializer)? {
+        Size::Number(size) => Ok(size),
+        Size::String(size) => size.parse().map_err(serde::de::Error::custom),
+    }
 }
 
 impl JobClient {

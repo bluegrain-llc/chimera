@@ -5,7 +5,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
-use tracing::warn;
+use tracing::{debug, warn};
 
 use crate::job::JobClient;
 use crate::job::logs::LogSender;
@@ -50,6 +50,7 @@ impl Publisher {
         let (sender, mut receiver) = mpsc::unbounded_channel::<Upload>();
         let task = tokio::spawn(async move {
             while let Some(upload) = receiver.recv().await {
+                let size = upload.bytes.len();
                 let result = if client.has_results_url() {
                     client
                         .upload_results_summary(&plan, &upload.step_id, upload.bytes)
@@ -61,6 +62,8 @@ impl Publisher {
                 };
                 if let Err(error) = result {
                     warn!(step = %upload.step_id, error = %masks.mask(&format!("{error:#}")), "summary upload failed; continuing");
+                } else {
+                    debug!(step = %upload.step_id, bytes = size, "summary upload completed");
                 }
                 upload.files.clean().await;
             }

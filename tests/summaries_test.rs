@@ -21,7 +21,7 @@ async fn mount_results(env: &TestEnv) {
             let body: Value = serde_json::from_slice(&request.body).unwrap();
             ResponseTemplate::new(200).set_body_json(json!({
                 "summary_url":format!("{base}/summary/{}", body["step_backend_id"].as_str().unwrap()),
-                "soft_size_limit":1048576, "blob_storage_type":"BLOB_STORAGE_TYPE_AZURE"
+                "soft_size_limit":"1048576", "blob_storage_type":"BLOB_STORAGE_TYPE_AZURE"
             }))
         }).mount(&env.mock_server).await;
     Mock::given(method("PUT"))
@@ -418,4 +418,49 @@ runs:
     assert_eq!(uploads[2].0, "node");
     assert_eq!(uploads[3].0, "docker");
     assert_ne!(uploads[4].0, "composite");
+}
+
+#[tokio::test]
+async fn cancelled_scripts_publish_completed_writes_and_always_cleanup_summaries() {
+    let mut env = TestEnv::setup().await;
+    mount_results(&env).await;
+    let manifest = manifest_with_results_endpoint(
+        vec![
+            script_step(
+                "cancelled",
+                r#"echo cancelled > "$GITHUB_STEP_SUMMARY"; touch ready-to-cancel; sleep 60"#,
+            ),
+            script_step_if(
+                "cleanup",
+                r#"echo cleanup > "$GITHUB_STEP_SUMMARY""#,
+                "always()",
+            ),
+        ],
+        &env.mock_server.uri(),
+    );
+    env.configure_from_manifest(&manifest);
+    let cancel = JobCancel::new();
+    let trigger = cancel.clone();
+    let ready = env.workspace.workspace_dir().join("ready-to-cancel");
+    let cancellation = async move {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while !ready.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        trigger.request(Duration::from_secs(10));
+    };
+
+    let (execution, _) = tokio::join!(env.run_with_cancel(&manifest, cancel), cancellation);
+
+    assert_eq!(execution.unwrap().0, JobConclusion::Cancelled);
+    assert_eq!(
+        summaries(&env).await,
+        [
+            ("cancelled".into(), "cancelled\n".into()),
+            ("cleanup".into(), "cleanup\n".into())
+        ]
+    );
 }

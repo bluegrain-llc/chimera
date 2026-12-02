@@ -41,7 +41,7 @@ async fn results_upload_uses_step_identity_and_job_auth_only_for_results_apis() 
         Mock::given(method("POST")).and(path(GET)).and(header("authorization", "Bearer summary-job-token"))
             .and(body_partial_json(json!({"workflow_run_backend_id":"plan","workflow_job_run_backend_id":"job","step_backend_id":"child"})))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "summary_url":format!("{}/blob?sig=signed-only",server.uri()), "soft_size_limit":100,
+                "summary_url":format!("{}/blob?sig=signed-only",server.uri()), "soft_size_limit":"100",
                 "blob_storage_type":backend}))).expect(1).mount(&server).await;
         Mock::given(method("PUT"))
             .and(path("/blob"))
@@ -166,4 +166,30 @@ async fn legacy_attachment_belongs_to_job_record_and_is_named_for_the_embedded_s
         .upload_legacy_summary(&plan(), "child", b"# Summary\n".to_vec())
         .await
         .unwrap();
+}
+
+#[test]
+fn protobuf_size_limit_accepts_decimal_strings_and_numbers_and_rejects_invalid_values() {
+    for value in [json!("1048576"), json!(1048576)] {
+        let response: SummaryUploadUrl = serde_json::from_value(
+            json!({"summary_url":"https://example.invalid", "soft_size_limit":value}),
+        )
+        .unwrap();
+        assert_eq!(response.soft_size_limit, 1048576);
+    }
+    for value in [
+        json!("-1"),
+        json!(-1),
+        json!(1.5),
+        json!("invalid"),
+        json!(true),
+        json!("18446744073709551616"),
+    ] {
+        assert!(
+            serde_json::from_value::<SummaryUploadUrl>(
+                json!({"summary_url":"https://example.invalid", "soft_size_limit":value})
+            )
+            .is_err()
+        );
+    }
 }

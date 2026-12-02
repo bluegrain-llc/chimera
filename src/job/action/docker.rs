@@ -339,9 +339,8 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
         params.command_policy,
     )
     .await;
-    crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
-
     stop_and_remove(docker, &container_id, "docker action").await;
+    crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
     result
 }
 
