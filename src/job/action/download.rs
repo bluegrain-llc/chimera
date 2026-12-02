@@ -51,7 +51,25 @@ impl ActionCache {
         manifest: &JobManifest,
         cancel: CancellationToken,
     ) -> Result<Self> {
+        Self::from_manifest_with_masker(
+            cache_dir,
+            client,
+            manifest,
+            cancel,
+            SecretMasker::default(),
+        )
+    }
+
+    pub(crate) fn from_manifest_with_masker(
+        cache_dir: PathBuf,
+        client: reqwest::Client,
+        manifest: &JobManifest,
+        cancel: CancellationToken,
+        masks: SecretMasker,
+    ) -> Result<Self> {
+        masks.add_manifest(manifest)?;
         let mut cache = Self::new(cache_dir, client);
+        cache.http.masks = masks;
         cache.service = Some(DownloadService::from_manifest(manifest)?);
         cache.supplied = manifest
             .actions_download_infos

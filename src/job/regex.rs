@@ -1,14 +1,18 @@
-#[path = "case_folding.rs"]
-pub(super) mod case_folding;
+mod case_folding;
+mod engine;
+mod unicode_blocks;
+mod unicode_categories;
 
 use std::collections::BTreeMap;
+use std::ops::Range;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail, ensure};
 
 /// The runner consumes UTF-16 units. Reversible scalars let the UTF-8 backend
 /// retain the native meaning of dots, quantifiers and captured substrings.
-pub(super) struct PatternRegex {
-    regex: super::engine::Engine,
+pub(crate) struct PatternRegex {
+    regex: engine::Engine,
     groups: Vec<Option<usize>>,
 }
 
@@ -22,12 +26,20 @@ struct CaptureGroup {
 
 impl PatternRegex {
     pub fn new(pattern: &str) -> Result<Self> {
+        Self::compile(pattern, true, CaseMode::Invariant)
+    }
+
+    pub fn for_mask(pattern: &str, culture: &str) -> Result<Self> {
+        Self::compile(pattern, false, CaseMode::from_culture(culture))
+    }
+
+    fn compile(pattern: &str, ecmascript: bool, case: CaseMode) -> Result<Self> {
         let Translation {
             pattern,
             layout,
             captures,
-        } = Translator::new(pattern).translate()?;
-        let mut backend_slots = vec![super::engine::GroupAction::default(); captures.len()];
+        } = Translator::new(pattern, ecmascript, case).translate()?;
+        let mut backend_slots = vec![engine::GroupAction::default(); captures.len()];
         let mut slots = BTreeMap::new();
         for (slot, (name, captures)) in layout.iter().enumerate() {
             slots.insert(name.clone(), slot);
@@ -41,11 +53,33 @@ impl PatternRegex {
                 backend_slots[capture.backend].balance = backend_slots[groups[0].backend].capture;
             }
         }
-        let regex = super::engine::Engine::new(&pattern, &backend_slots, layout.len())?;
+        let regex = engine::Engine::new(&pattern, &backend_slots, layout.len(), ecmascript, case)?;
         let groups = (0..layout.len())
             .map(|index| slots.get(&index.to_string()).copied())
             .collect();
         Ok(Self { regex, groups })
+    }
+
+    pub fn overlapping_ranges(&self, text: &str, timeout: Duration) -> Result<Vec<Range<usize>>> {
+        let text = encode_units(text);
+        let units = text.chars().count();
+        let started = Instant::now();
+        let mut start = 0;
+        let mut ranges = Vec::new();
+        while start < units {
+            let remaining = timeout
+                .checked_sub(started.elapsed())
+                .context("secret mask regular expression timed out")?;
+            let Some(captures) = self.regex.capture_ranges(&text, start, remaining)? else {
+                break;
+            };
+            let range = captures[self.groups[0].context("missing whole-match capture")?]
+                .clone()
+                .context("missing whole-match range")?;
+            start = range.start + 1;
+            ranges.push(range);
+        }
+        Ok(ranges)
     }
 
     pub fn captures_len(&self) -> usize {
@@ -106,6 +140,42 @@ fn decode_units(value: &str) -> String {
     String::from_utf16_lossy(&units)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum CaseMode {
+    Invariant,
+    Ordinary,
+    Turkic,
+}
+
+impl CaseMode {
+    fn from_culture(culture: &str) -> Self {
+        let language = culture.split(['-', '_', '.']).next().unwrap_or_default();
+        if language.is_empty()
+            || language.eq_ignore_ascii_case("c")
+            || language.eq_ignore_ascii_case("posix")
+        {
+            Self::Invariant
+        } else if language.eq_ignore_ascii_case("tr") || language.eq_ignore_ascii_case("az") {
+            Self::Turkic
+        } else {
+            Self::Ordinary
+        }
+    }
+
+    fn groups(self) -> impl Iterator<Item = &'static [u16]> {
+        let special: &[&[u16]] = match self {
+            Self::Invariant => &[],
+            Self::Ordinary => &[&[73, 105, 304]],
+            Self::Turkic => &[&[73, 305], &[105, 304]],
+        };
+        case_folding::EQUIVALENTS
+            .iter()
+            .copied()
+            .filter(move |group| self == Self::Invariant || !group.contains(&73))
+            .chain(special.iter().copied())
+    }
+}
+
 const WORD: &str = "[a-zA-Z0-9_İ]";
 
 #[derive(Clone, Copy, Default)]
@@ -139,11 +209,13 @@ struct Translator {
     parts: Vec<Part>,
     captures: Vec<CaptureGroup>,
     options: Options,
+    ecmascript: bool,
+    case: CaseMode,
     scopes: Vec<Options>,
 }
 
 impl Translator {
-    fn new(pattern: &str) -> Self {
+    fn new(pattern: &str, ecmascript: bool, case: CaseMode) -> Self {
         Self {
             chars: pattern.chars().collect(),
             cursor: 0,
@@ -155,6 +227,8 @@ impl Translator {
                 balance: None,
             }],
             options: Options::default(),
+            ecmascript,
+            case,
             scopes: Vec::new(),
         }
     }
@@ -453,6 +527,12 @@ impl Translator {
 
     fn escape_text(&mut self, escape: char, in_class: bool) -> Result<String> {
         Ok(match escape {
+            'w' if !self.ecmascript => self.standard_word()?,
+            'W' if !self.ecmascript => format!("[^{}]", self.standard_word()?),
+            'd' if !self.ecmascript => self.property("Nd", false)?,
+            'D' if !self.ecmascript => self.property("Nd", true)?,
+            's' if !self.ecmascript => format!(r"[\x09-\x0d\x85{}]", self.property("Z", false)?),
+            'S' if !self.ecmascript => format!(r"[^\x09-\x0d\x85{}]", self.property("Z", false)?),
             'w' => WORD.into(),
             'W' => "[^a-zA-Z0-9_İ]".into(),
             'd' => "[0-9]".into(),
@@ -460,7 +540,12 @@ impl Translator {
             's' => "[\\x09-\\x0d ]".into(),
             'S' => "[^\\x09-\\x0d ]".into(),
             'b' | 'B' if !in_class => {
-                let boundary = format!("(?:(?<={WORD})(?!{WORD})|(?<!{WORD})(?={WORD}))");
+                let word = if self.ecmascript {
+                    WORD.to_owned()
+                } else {
+                    format!(r"[{}\u200c\u200d]", self.standard_word()?)
+                };
+                let boundary = format!("(?:(?<={word})(?!{word})|(?<!{word})(?={word}))");
                 if escape == 'b' {
                     boundary
                 } else {
@@ -492,13 +577,48 @@ impl Translator {
             'A' | 'Z' | 'z' | 'G' | 'a' | 'e' | 'f' | 'n' | 'r' | 't' | 'v' => {
                 format!("\\{escape}")
             }
-            character if character.is_ascii_alphanumeric() => self.literal(character),
-            character => format!("\\{character}"),
+            character => {
+                ensure!(
+                    self.ecmascript || !is_boundary_word(character),
+                    "unrecognized regular expression escape"
+                );
+                if self.ecmascript && (character.is_alphanumeric() || character == '_') {
+                    self.literal(character)
+                } else {
+                    fancy_regex::escape(&encode_units(&character.to_string())).into_owned()
+                }
+            }
         })
     }
 
+    fn standard_word(&self) -> Result<String> {
+        Ok(format!(
+            "[{}{}{}{}]",
+            self.property("L", false)?,
+            self.property("Mn", false)?,
+            self.property("Nd", false)?,
+            self.property("Pc", false)?
+        ))
+    }
+
     fn property(&self, name: &str, negative: bool) -> Result<String> {
-        if let Some((_, ranges)) = super::unicode_blocks::PROPERTIES
+        if unicode_blocks::CATEGORIES.contains(&name) {
+            let folded_letter = self.options.ignore_case && matches!(name, "Lu" | "Ll" | "Lt");
+            let mut contents = String::new();
+            for (category, ranges) in unicode_categories::CATEGORIES {
+                if (folded_letter && matches!(*category, "Lu" | "Ll" | "Lt"))
+                    || (!folded_letter
+                        && (name == *category || (name.len() == 1 && category.starts_with(name))))
+                {
+                    for (start, end) in *ranges {
+                        contents.push_str(&unit_range(*start, (end - 1) as u16)?);
+                    }
+                }
+            }
+            return Ok(format!("[{}{contents}]", if negative { "^" } else { "" }));
+        }
+
+        if let Some((_, ranges)) = unicode_blocks::PROPERTIES
             .iter()
             .find(|(property, _)| *property == name)
         {
@@ -508,45 +628,14 @@ impl Translator {
             }
             return self.fold_set(format!("[{}{contents}]", if negative { "^" } else { "" }));
         }
-        ensure!(
-            super::unicode_blocks::CATEGORIES.contains(&name)
-                && name != "__InternalRegexIgnoreCase__",
-            "unknown matcher Unicode property"
-        );
-        let prefix = if negative { "P" } else { "p" };
-        Ok(match name {
-            "Lu" | "Ll" | "Lt" if self.options.ignore_case => {
-                if negative {
-                    "[^\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                } else {
-                    "[\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                }
-            }
-            "__InternalRegexIgnoreCase__" => {
-                if negative {
-                    "[^\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                } else {
-                    "[\\p{Lu}\\p{Ll}\\p{Lt}]".into()
-                }
-            }
-            "Cs" => format!(
-                "[{}\\x{{f0000}}-\\x{{f07ff}}]",
-                if negative { "^" } else { "" }
-            ),
-            "Co" => {
-                if negative {
-                    "[\\P{Co}\\x{f0000}-\\x{f07ff}]".into()
-                } else {
-                    "[\\p{Co}--[\\x{f0000}-\\x{f07ff}]]".into()
-                }
-            }
-            _ => format!("\\{prefix}{{{name}}}"),
-        })
+        bail!("unknown matcher Unicode property")
     }
 
     fn octal(&mut self, prefix: &str) -> (String, usize) {
         let mut digits = prefix.to_string();
-        let limit = if digits.starts_with(|character| ('0'..='3').contains(&character)) {
+        let limit = if !self.ecmascript
+            || digits.starts_with(|character| ('0'..='3').contains(&character))
+        {
             3
         } else {
             2
@@ -562,6 +651,7 @@ impl Translator {
             }
         }
         let value = u16::from_str_radix(&digits, 8).unwrap_or_default();
+        let value = if self.ecmascript { value } else { value & 255 };
         (format!("\\x{{{value:x}}}"), digits.len())
     }
 
@@ -586,13 +676,13 @@ impl Translator {
             if let Some(groups) = candidate {
                 let groups: Vec<_> = groups
                     .iter()
-                    .filter(|group| !numeric || group.position < position)
+                    .filter(|group| !numeric || !self.ecmascript || group.position < position)
                     .collect();
                 if !groups.is_empty() {
                     break Some(groups);
                 }
             }
-            if !numeric || length == 1 {
+            if !numeric || !self.ecmascript || length == 1 {
                 break None;
             }
             length -= 1;
@@ -602,28 +692,35 @@ impl Translator {
             return Ok(text);
         }
         ensure!(numeric, "undefined matcher backreference");
+        ensure!(
+            self.ecmascript || name.len() > 1,
+            "undefined regular expression backreference"
+        );
         let mut chars = name.chars();
         let first = chars.next().context("empty matcher backreference")?;
         if !('0'..='7').contains(&first) {
+            ensure!(self.ecmascript, "invalid regular expression octal escape");
             return Ok(name.into());
         }
-        let limit = if first <= '3' { 3 } else { 2 };
+        let limit = if !self.ecmascript || first <= '3' {
+            3
+        } else {
+            2
+        };
         let digits: String = name
             .chars()
             .take(limit)
             .take_while(|character| ('0'..='7').contains(character))
             .collect();
         let value = u16::from_str_radix(&digits, 8).context("invalid octal matcher escape")?;
+        let value = if self.ecmascript { value } else { value & 255 };
         Ok(format!("\\x{{{value:x}}}{}", &name[digits.len()..]))
     }
 
     fn literal(&self, character: char) -> String {
         if self.options.ignore_case && u32::from(character) <= 0xffff {
             let unit = character as u16;
-            if let Some(group) = case_folding::EQUIVALENTS
-                .iter()
-                .find(|group| group.contains(&unit))
-            {
+            if let Some(group) = self.case.groups().find(|group| group.contains(&unit)) {
                 return format!(
                     "[{}]",
                     group
@@ -638,9 +735,7 @@ impl Translator {
 
     fn unit(&self, unit: u16) -> String {
         if self.options.ignore_case
-            && let Some(group) = case_folding::EQUIVALENTS
-                .iter()
-                .find(|group| group.contains(&unit))
+            && let Some(group) = self.case.groups().find(|group| group.contains(&unit))
         {
             return format!(
                 "[{}]",
@@ -685,7 +780,11 @@ impl Translator {
             }
             '0'..='7' => {
                 let mut digits = escape.to_string();
-                let limit = if escape <= '3' { 3 } else { 2 };
+                let limit = if !self.ecmascript || escape <= '3' {
+                    3
+                } else {
+                    2
+                };
                 while digits.len() < limit
                     && self
                         .peek()
@@ -693,14 +792,24 @@ impl Translator {
                 {
                     digits.push(self.take()?);
                 }
-                u16::from_str_radix(&digits, 8).context("invalid octal matcher escape")?
+                let value =
+                    u16::from_str_radix(&digits, 8).context("invalid octal matcher escape")?;
+                if self.ecmascript { value } else { value & 255 }
             }
             'w' | 'W' | 'd' | 'D' | 's' | 'S' | 'p' | 'P' => {
                 let set = self.escape_text(escape, true)?;
                 return Ok(ClassAtom::Set(self.fold_set(set)?));
             }
 
-            character => character as u16,
+            character => {
+                ensure!(
+                    self.ecmascript || !is_boundary_word(character),
+                    "unrecognized regular expression class escape"
+                );
+                return Ok(ClassAtom::Units(
+                    character.encode_utf16(&mut [0; 2]).to_vec(),
+                ));
+            }
         };
         Ok(ClassAtom::Units(vec![unit]))
     }
@@ -711,16 +820,16 @@ impl Translator {
         }
         let regex = fancy_regex::Regex::new(&format!(r"\A(?:{set})\z"))?;
         let mut additions = String::new();
-        for group in case_folding::EQUIVALENTS {
+        for group in self.case.groups() {
             let mut matched = false;
-            for unit in *group {
+            for unit in group {
                 if regex.is_match(unit_char(*unit).encode_utf8(&mut [0; 4]))? {
                     matched = true;
                     break;
                 }
             }
             if matched {
-                for unit in *group {
+                for unit in group {
                     additions.push_str(&escaped_unit(*unit));
                 }
             }
@@ -731,9 +840,9 @@ impl Translator {
     fn range(&self, start: u16, end: u16) -> Result<String> {
         let mut result = unit_range(start, end)?;
         if self.options.ignore_case {
-            for group in case_folding::EQUIVALENTS {
+            for group in self.case.groups() {
                 if group.iter().any(|unit| (start..=end).contains(unit)) {
-                    for unit in *group {
+                    for unit in group {
                         result.push_str(&escaped_unit(*unit));
                     }
                 }
@@ -790,6 +899,23 @@ impl Translator {
             }
         }
     }
+}
+
+fn is_boundary_word(character: char) -> bool {
+    let unit = u32::from(character);
+    if matches!(unit, 0x200c | 0x200d) {
+        return true;
+    }
+    unicode_categories::CATEGORIES
+        .iter()
+        .any(|(category, ranges)| {
+            matches!(
+                *category,
+                "Lu" | "Ll" | "Lt" | "Lm" | "Lo" | "Mn" | "Nd" | "Pc"
+            ) && ranges
+                .iter()
+                .any(|(start, end)| u32::from(*start) <= unit && unit < *end)
+        })
 }
 
 fn validate_name(name: &str) -> Result<()> {

@@ -202,8 +202,7 @@ impl OutputProcessor {
             WorkflowCommand::AddMask(secret) => {
                 if secret.trim().is_empty() {self.sender.warning("Can't add secret mask for empty string in ##[add-mask] command.".into()).await;return;}
                 if self.echo.load(Ordering::Relaxed) {self.sender.send("::add-mask::***".into()).await;}
-                self.masks.add(&secret);
-                for part in secret.lines().map(str::trim).filter(|part| !part.is_empty()) {self.masks.add(part);}
+                self.masks.add_multiline(&secret);
             }
             WorkflowCommand::Debug(message) => {
                 if self.debug_enabled {self.sender.send(format!("##[debug]{message}")).await;}

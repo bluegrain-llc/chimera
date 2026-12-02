@@ -50,3 +50,12 @@ results, while a real ExecutionContext handles environment and output contexts.
 Summary processing is checked separately above. These cases retain partial
 assignments, empty-name failures, current versus global environment contexts,
 declared environment overrides, directory errors and Unicode PATH comparisons.
+
+Secret-mask fixtures invoke the actual HostContext value encoders, SecretMasker,
+Worker.InitializeSecretMasker and AddMaskCommandExtension. The probe records
+UTF-16 encoder values and UTF-8 publication results for 66 cases, including
+culture-sensitive standard .NET regexes, overlapping and zero-width matches,
+endpoint credentials and dynamic multiline masks. A separate native regex export
+checks all 30 BMP category tables used by the Rust standard-dialect engine.
+Summary cases also verify encoded, regex, overlapping and exact multiline masks
+against captured payload hashes. These probes use synthetic credentials only.

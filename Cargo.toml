@@ -38,6 +38,7 @@ tower-http = { version = "0.6", features = ["trace"] }
 tokio-tungstenite = { version = "0.28.0", features = ["rustls-tls-webpki-roots"] }
 libc = "0.2"
 fancy-regex = "0.20.2"
+memchr = "2.8.0"
 icu_collator = "2.4.0"
 icu_locale_core = "2.4.0"
 

@@ -21,6 +21,7 @@ use crate::job::cancel::JobCancel;
 use crate::job::client::{CompleteJobError, UnreadableJob};
 use crate::job::execute::{resolve_container_specs, run_all_steps};
 use crate::job::live_feed::LiveFeed;
+use crate::job::masker::SecretMasker;
 use crate::job::schema::JobManifest;
 use crate::job::workspace::Workspace;
 
@@ -192,6 +193,8 @@ impl Runner {
         let poller_handle = spawn_cancel_poller(broker, cancel.clone());
         let shutdown_handle = spawn_shutdown_canceller(self.stop_jobs.clone(), cancel.clone());
 
+        let masks = SecretMasker::default();
+        let _diagnostic_masks = crate::diagnostics::register(masks.clone());
         let result = self
             .execute_job(
                 client,
@@ -199,6 +202,7 @@ impl Runner {
                 &runner_request_id,
                 &run_service_url,
                 cancel.clone(),
+                &masks,
             )
             .await;
 
@@ -207,7 +211,7 @@ impl Runner {
         let _ = shutdown_handle.await;
 
         if let Err(e) = result {
-            error!(error = %e, cause = ?e, "job execution failed");
+            error!(error = %format!("{e:#}"), "job execution failed");
         }
     }
 
@@ -218,6 +222,7 @@ impl Runner {
         runner_request_id: &str,
         run_service_url: &str,
         cancel: JobCancel,
+        masks: &SecretMasker,
     ) -> Result<()> {
         info!(runner_request_id, run_service_url, "acquiring job");
 
@@ -232,12 +237,13 @@ impl Runner {
             Ok(manifest) => manifest,
             Err(e) => {
                 if let Some(unreadable) = e.downcast_ref::<UnreadableJob>() {
-                    report_unreadable_job(&mut job_client, unreadable, &e).await;
+                    report_unreadable_job(&mut job_client, unreadable, &e, masks).await;
                 }
                 return Err(e.context("acquiring job manifest"));
             }
         };
 
+        let mask_initialization = masks.add_manifest(&manifest);
         let var_names: Vec<&str> = manifest.variables.keys().map(|s| s.as_str()).collect();
         let container_image = manifest
             .job_container
@@ -275,9 +281,13 @@ impl Runner {
         // From this point, any failure must report back to GitHub via complete_job.
         // Otherwise GitHub hangs waiting for a completion that never comes.
         let job_client = Arc::new(job_client);
-        let result = self
-            .run_job(&manifest, &job_client, client, cancel, &repo)
-            .await;
+        let result = match mask_initialization {
+            Ok(()) => {
+                self.run_job(&manifest, &job_client, client, cancel, &repo, masks)
+                    .await
+            }
+            Err(error) => Err(error),
+        };
 
         if let Err(ref e) = result {
             // The steps already ran: reporting a setup failure would overwrite the job's
@@ -287,10 +297,10 @@ impl Runner {
                 return result;
             }
 
-            error!(error = %e, cause = ?e, "job failed, reporting failure to GitHub");
+            error!(error = %format!("{e:#}"), "job failed, reporting failure to GitHub");
 
-            if let Err(report_err) = report_setup_failure(&job_client, &manifest, e).await {
-                error!(error = %report_err, "failed to report setup failure to GitHub");
+            if let Err(report_err) = report_setup_failure(&job_client, &manifest, e, masks).await {
+                error!(error = %format!("{report_err:#}"), "failed to report setup failure to GitHub");
             }
         }
 
@@ -304,6 +314,7 @@ impl Runner {
         client: &reqwest::Client,
         cancel: JobCancel,
         repo: &str,
+        masks: &SecretMasker,
     ) -> Result<()> {
         let workspace = Workspace::create(
             &self.paths.work_dir(),
@@ -380,6 +391,7 @@ impl Runner {
                 &workspace,
                 &node_runtimes,
                 &mut docker_resources,
+                masks,
             )
             .await;
 
@@ -405,6 +417,7 @@ impl Runner {
         workspace: &Workspace,
         node_runtimes: &crate::node::NodeRuntimes,
         docker_resources: &mut Option<JobDockerResources>,
+        masks: &SecretMasker,
     ) -> Result<()> {
         // Choose env builder based on execution mode
         let mut base_env = if manifest.has_container() {
@@ -444,11 +457,12 @@ impl Runner {
             None => warn!("job manifest has no github.repository or github.ref, cache disabled"),
         }
 
-        let action_cache = ActionCache::from_manifest(
+        let action_cache = ActionCache::from_manifest_with_masker(
             self.paths.actions_dir(),
             client.clone(),
             manifest,
             cancel.step_token(false),
+            masks.clone(),
         )?;
         let github_token = manifest.github_token().unwrap_or("").to_string();
 
@@ -640,14 +654,18 @@ async fn report_unreadable_job(
     job_client: &mut JobClient,
     unreadable: &UnreadableJob,
     err: &anyhow::Error,
+    masks: &SecretMasker,
 ) {
-    error!(error = %err, cause = ?err, "job is unreadable, reporting failure to GitHub");
+    if let Err(error) = masks.add_manifest(&unreadable.skeleton) {
+        error!(error = %error, "cannot initialize unreadable job secret masks");
+    }
+    error!(error = %format!("{err:#}"), "job is unreadable, reporting failure to GitHub");
     if let Err(e) = job_client.configure_from_manifest(&unreadable.skeleton) {
-        error!(error = %e, "cannot report the unreadable job: no job credentials");
+        error!(error = %format!("{e:#}"), "cannot report the unreadable job: no job credentials");
         return;
     }
-    if let Err(e) = report_setup_failure(job_client, &unreadable.skeleton, err).await {
-        error!(error = %e, "failed to report the unreadable job to GitHub");
+    if let Err(e) = report_setup_failure(job_client, &unreadable.skeleton, err, masks).await {
+        error!(error = %format!("{e:#}"), "failed to report the unreadable job to GitHub");
     }
 }
 

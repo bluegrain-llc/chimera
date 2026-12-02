@@ -1,6 +1,6 @@
 // Generated from the .NET 8.0.33 ECMAScript regex engine bundled with
 // actions/runner v2.338.2. See tests/fixtures/matcher_regex_native.json for provenance.
-pub(in crate::job::matchers) const EQUIVALENTS: &[&[u16]] = &[
+pub(super) const EQUIVALENTS: &[&[u16]] = &[
     &[65, 97],
     &[66, 98],
     &[67, 99],

@@ -90,6 +90,11 @@ fn matches_the_actual_runner_summary_processor_fixtures() {
                 masks.add(value.as_str().unwrap());
             }
         }
+        if let Some(patterns) = case["regexes"].as_array() {
+            for pattern in patterns {
+                masks.add_regex(pattern.as_str().unwrap()).unwrap();
+            }
+        }
         let bytes = if let Some(bytes) = case["bytes"].as_str() {
             base64::engine::general_purpose::STANDARD
                 .decode(bytes)

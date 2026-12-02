@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result, bail, ensure};
 use fancy_regex::{Assertion, Expr, LookAround};
 
-use super::regex::case_folding;
+use super::CaseMode;
 
 /// The dependency supplies syntax parsing and linear character classes. Native
 /// captures and backreferences operate on UTF-16 units, including case pairs
@@ -16,6 +16,8 @@ pub(super) struct Engine {
     root: usize,
     slots: usize,
     whole_match_slot: usize,
+    ecmascript: bool,
+    case: CaseMode,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -84,6 +86,7 @@ struct Budget {
     deadline: Instant,
     remaining: usize,
     depth: usize,
+    search_start: usize,
     captures: Vec<Capture>,
 }
 
@@ -102,7 +105,13 @@ impl Budget {
 }
 
 impl Engine {
-    pub fn new(pattern: &str, backend_slots: &[GroupAction], slots: usize) -> Result<Self> {
+    pub fn new(
+        pattern: &str,
+        backend_slots: &[GroupAction],
+        slots: usize,
+        ecmascript: bool,
+        case: CaseMode,
+    ) -> Result<Self> {
         let tree = Expr::parse_tree(pattern).context("invalid matcher regular expression")?;
         let hard = |expr: &Expr| {
             matches!(
@@ -130,6 +139,8 @@ impl Engine {
         let mut engine = Self {
             fast,
             backend_slots: backend_slots.to_vec(),
+            ecmascript,
+            case,
             nodes: Vec::new(),
             root: 0,
             slots,
@@ -223,9 +234,31 @@ impl Engine {
     }
 
     pub fn captures(&self, line: &str, timeout: Duration) -> Result<Option<Vec<Option<String>>>> {
+        let input: Vec<char> = line.chars().collect();
+        self.capture_ranges(line, 0, timeout).map(|ranges| {
+            ranges.map(|ranges| {
+                ranges
+                    .into_iter()
+                    .map(|range| range.map(|range| input[range].iter().collect()))
+                    .collect()
+            })
+        })
+    }
+
+    pub fn capture_ranges(
+        &self,
+        line: &str,
+        start: usize,
+        timeout: Duration,
+    ) -> Result<Option<Vec<Option<Range<usize>>>>> {
         if let Some(regex) = &self.fast {
             let started = Instant::now();
-            let captures = regex.captures(line)?;
+            let byte_start = line
+                .char_indices()
+                .nth(start)
+                .map(|(byte, _)| byte)
+                .unwrap_or(line.len());
+            let captures = regex.captures_from_pos(line, byte_start)?;
             ensure!(
                 started.elapsed() < timeout,
                 "matcher regular expression timed out"
@@ -236,9 +269,10 @@ impl Engine {
                     let Some(slot) = action.capture else {
                         continue;
                     };
-                    groups[slot] = captures
-                        .get(backend)
-                        .map(|capture| capture.as_str().to_owned());
+                    groups[slot] = captures.get(backend).map(|capture| {
+                        line[..capture.start()].chars().count()
+                            ..line[..capture.end()].chars().count()
+                    });
                 }
                 groups
             }));
@@ -250,28 +284,30 @@ impl Engine {
                 .context("invalid matcher timeout")?,
             remaining: 100_000_000,
             depth: 0,
+            search_start: start,
             captures: Vec::new(),
         };
-        for start in 0..=input.len() {
+        for position in start..=input.len() {
             budget.step()?;
             let state = State {
-                position: start,
+                position,
                 groups: vec![None; self.slots],
                 tasks: vec![Task::Node(self.root)],
             };
             if let Some(mut state) = self.run(&input, state, false, &mut budget)? {
                 let end = state.position;
-                store_capture(&mut state, self.whole_match_slot, start..end, &mut budget)?;
+                store_capture(
+                    &mut state,
+                    self.whole_match_slot,
+                    position..end,
+                    &mut budget,
+                )?;
                 return Ok(Some(
                     state
                         .groups
                         .iter()
-                        .map(|range| {
-                            range.as_ref().map(|capture| {
-                                input[budget.captures[*capture].range.clone()]
-                                    .iter()
-                                    .collect()
-                            })
+                        .map(|capture| {
+                            capture.map(|capture| budget.captures[capture].range.clone())
                         })
                         .collect(),
                 ));
@@ -398,9 +434,14 @@ impl Engine {
                         state.position = next;
                     }
                     Node::Literal(value, ignore_case) => {
-                        let Some(next) =
-                            consume(input, state.position, value, backwards, *ignore_case)
-                        else {
+                        let Some(next) = consume(
+                            input,
+                            state.position,
+                            value,
+                            backwards,
+                            *ignore_case,
+                            self.case,
+                        ) else {
                             break 'branch;
                         };
                         state.position = next;
@@ -491,10 +532,13 @@ impl Engine {
                                 &input[range.clone()],
                                 backwards,
                                 *ignore_case,
+                                self.case,
                             ) else {
                                 break 'branch;
                             };
                             state.position = next;
+                        } else if !self.ecmascript {
+                            break 'branch;
                         }
                     }
                     Node::Exists(slot) => {
@@ -520,7 +564,7 @@ impl Engine {
                         state.position = result.position;
                     }
                     Node::PreviousEnd => {
-                        if state.position != 0 {
+                        if state.position != budget.search_start {
                             break 'branch;
                         }
                     }
@@ -565,6 +609,7 @@ fn consume(
     value: &[char],
     backwards: bool,
     ignore_case: bool,
+    case: CaseMode,
 ) -> Option<usize> {
     let start = if backwards {
         position.checked_sub(value.len())?
@@ -576,19 +621,18 @@ fn consume(
     if !candidate
         .iter()
         .zip(value)
-        .all(|(left, right)| *left == *right || (ignore_case && case_equal(*left, *right)))
+        .all(|(left, right)| *left == *right || (ignore_case && case_equal(*left, *right, case)))
     {
         return None;
     }
     Some(if backwards { start } else { end })
 }
 
-fn case_equal(left: char, right: char) -> bool {
+fn case_equal(left: char, right: char, case: CaseMode) -> bool {
     if u32::from(left) > 0xffff || u32::from(right) > 0xffff {
         return false;
     }
-    case_folding::EQUIVALENTS
-        .iter()
+    case.groups()
         .any(|group| group.contains(&(left as u16)) && group.contains(&(right as u16)))
 }
 

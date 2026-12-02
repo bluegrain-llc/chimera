@@ -341,6 +341,7 @@ dependencies = [
  "icu_collator",
  "icu_locale_core",
  "libc",
+ "memchr",
  "reqwest",
  "rsa",
  "serde",

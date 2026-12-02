@@ -194,11 +194,19 @@ fn init_tracing(daemon_config: &DaemonConfig) {
             .with_env_filter(filter)
             .with_target(false)
             .json()
+            .event_format(crate::diagnostics::Formatter::new(
+                tracing_subscriber::fmt::format().json().with_target(false),
+                true,
+            ))
             .init();
     } else {
         tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_target(false)
+            .event_format(crate::diagnostics::Formatter::new(
+                tracing_subscriber::fmt::format().with_target(false),
+                false,
+            ))
             .init();
     }
 }
