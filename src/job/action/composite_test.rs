@@ -629,7 +629,7 @@ fn record_sub_step_without_outputs_records_only_results() {
 }
 
 #[tokio::test]
-async fn take_sub_step_file_commands_applies_files_and_clears_them() {
+async fn completed_handler_files_and_stream_commands_share_the_embedded_action_state() {
     let rig = Rig::new();
     let mut state = new_job_state();
     state.outputs.insert("legacy".into(), "1".into());
@@ -638,12 +638,39 @@ async fn take_sub_step_file_commands_applies_files_and_clears_them() {
         .entry(String::new())
         .or_default()
         .insert("from_command".into(), "a".into());
-    std::fs::write(rig.workspace.output_file(), "name=hello\n").unwrap();
-    std::fs::write(rig.workspace.env_file(), "FOO=bar\n").unwrap();
-    std::fs::write(rig.workspace.path_file(), "/opt/bin\n").unwrap();
-    std::fs::write(rig.workspace.state_file(), "pid=42\n").unwrap();
+    let mut environment = HashMap::new();
+    let files = crate::job::file_commands::Scope::begin(
+        &state,
+        &rig.workspace,
+        &mut environment,
+        "embedded-id",
+        "outer.save",
+        false,
+    )
+    .await
+    .unwrap();
+    for (variable, contents) in [
+        ("GITHUB_OUTPUT", "name=hello\n"),
+        ("GITHUB_ENV", "FOO=bar\n"),
+        ("GITHUB_PATH", "/opt/bin\n"),
+        ("GITHUB_STATE", "pid=42\n"),
+    ] {
+        std::fs::write(&environment[variable], contents).unwrap();
+    }
+    let result = files
+        .complete(
+            &mut state,
+            rig.logger.sender(),
+            Ok(StepResult {
+                conclusion: StepConclusion::Succeeded,
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.conclusion, StepConclusion::Succeeded);
+    assert!(environment.values().all(|file| !Path::new(file).exists()));
 
-    let outputs = take_sub_step_file_commands(&mut state, &rig.workspace, "outer.save");
+    let outputs = take_sub_step_file_commands(&mut state, "outer.save");
 
     assert_eq!(outputs["name"], "hello");
     assert_eq!(outputs["legacy"], "1");
@@ -659,10 +686,9 @@ async fn take_sub_step_file_commands_applies_files_and_clears_them() {
 
 #[tokio::test]
 async fn take_sub_step_file_commands_without_state_adds_no_entry() {
-    let rig = Rig::new();
     let mut state = new_job_state();
 
-    let outputs = take_sub_step_file_commands(&mut state, &rig.workspace, "outer.quiet");
+    let outputs = take_sub_step_file_commands(&mut state, "outer.quiet");
 
     assert!(outputs.is_empty());
     assert!(state.action_states.is_empty());
@@ -687,7 +713,7 @@ fn evaluate_action_outputs_resolves_against_the_action_steps_and_inputs() {
         .insert("documented".into(), ActionOutput { value: None });
     let env = HashMap::from([("INPUT_SUFFIX".to_string(), "world".to_string())]);
 
-    let outputs = evaluate_action_outputs(&metadata, &env, &state, None).unwrap();
+    let outputs = evaluate_action_outputs(&metadata, &env, &state, None, &state.env).unwrap();
 
     assert_eq!(outputs.len(), 1);
     assert_eq!(outputs["greeting"], "hello-world");

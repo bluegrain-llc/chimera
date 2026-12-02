@@ -84,12 +84,12 @@ pub async fn run_node_action(
             "running node action in container"
         );
 
-        let summary = crate::job::summary::runtime::Scope::begin(
-            job_state.summary_publisher.as_ref(),
-            &job_state.masks,
+        let file_commands = crate::job::file_commands::Scope::begin(
+            job_state,
             workspace,
             &mut env,
             &step.id,
+            step.context_name.as_deref().unwrap_or(&step.id),
             true,
         )
         .await?;
@@ -106,9 +106,14 @@ pub async fn run_node_action(
             crate::job::execute::ProcessKind::Action,
         )
         .await;
-        crate::job::summary::runtime::Scope::complete(summary, log_sender).await;
+        let result = crate::job::file_commands::Scope::complete(
+            file_commands,
+            job_state,
+            log_sender,
+            result,
+        )
+        .await;
 
-        rekey_action_state(job_state, step);
         return result;
     }
 
@@ -127,12 +132,12 @@ pub async fn run_node_action(
 
     let script_path_str = script_path.to_string_lossy();
     let node_path_str = node_runtimes.resolve(node_major).to_string_lossy();
-    let summary = crate::job::summary::runtime::Scope::begin(
-        job_state.summary_publisher.as_ref(),
-        &job_state.masks,
+    let file_commands = crate::job::file_commands::Scope::begin(
+        job_state,
         workspace,
         &mut env,
         &step.id,
+        step.context_name.as_deref().unwrap_or(&step.id),
         false,
     )
     .await?;
@@ -148,22 +153,7 @@ pub async fn run_node_action(
         crate::job::execute::ProcessKind::Action,
     )
     .await;
-    crate::job::summary::runtime::Scope::complete(summary, log_sender).await;
-
-    rekey_action_state(job_state, step);
-    result
-}
-
-/// Re-key saved state from the empty-key bucket into the correct action-keyed bucket.
-fn rekey_action_state(job_state: &mut JobState, step: &Step) {
-    if let Some(unnamed_state) = job_state.action_states.remove("") {
-        let key = step.context_name.as_deref().unwrap_or(&step.id);
-        job_state
-            .action_states
-            .entry(key.to_string())
-            .or_default()
-            .extend(unnamed_state);
-    }
+    crate::job::file_commands::Scope::complete(file_commands, job_state, log_sender, result).await
 }
 
 #[cfg(test)]

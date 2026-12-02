@@ -253,12 +253,16 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
 
     let binds = build_bind_mounts(params.workspace, params.action_dir)?;
     let mut container_env = build_container_env(params.env);
-    let summary = crate::job::summary::runtime::Scope::begin(
-        params.job_state.summary_publisher.as_ref(),
-        &params.job_state.masks,
+    let file_commands = crate::job::file_commands::Scope::begin(
+        params.job_state,
         params.workspace,
         &mut container_env,
         &params.step.id,
+        params
+            .step
+            .context_name
+            .as_deref()
+            .unwrap_or(&params.step.id),
         true,
     )
     .await?;
@@ -323,8 +327,13 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
     let container = match container {
         Ok(container) => container,
         Err(error) => {
-            crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
-            return Err(error);
+            return crate::job::file_commands::Scope::complete(
+                file_commands,
+                params.job_state,
+                params.log_sender,
+                Err(error),
+            )
+            .await;
         }
     };
 
@@ -340,8 +349,13 @@ async fn run_docker_container(params: RunDockerParams<'_>) -> Result<StepResult>
     )
     .await;
     stop_and_remove(docker, &container_id, "docker action").await;
-    crate::job::summary::runtime::Scope::complete(summary, params.log_sender).await;
-    result
+    crate::job::file_commands::Scope::complete(
+        file_commands,
+        params.job_state,
+        params.log_sender,
+        result,
+    )
+    .await
 }
 
 fn build_container_env(host_env: &HashMap<String, String>) -> HashMap<String, String> {

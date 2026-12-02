@@ -87,6 +87,26 @@ def check_fixtures(command):
         if response != {"ok":True, "result":case["expected"]}:
             raise RuntimeError(f"Native summary processing changed: {case['name']}; observed: {response}")
     counts["summary"] = len(summary_cases)
+    env_cases = json.loads((ROOT / "tests/fixtures/env_file_native.json").read_text())["cases"]
+    requests = [{"op":"envFile", "mode":case.get("mode", "file"),
+                 "bytes":case.get("bytes", base64.b64encode(case.get("text", "").encode()).decode())}
+                for case in env_cases]
+    for case, response in zip(env_cases, invoke(command, requests)):
+        if response != {"ok":True, "result":case["expected"]}:
+            raise RuntimeError(f"Native env-file parsing changed: {case['name']}; observed: {response}")
+    counts["env_file"] = len(env_cases)
+    output_cases = json.loads((ROOT / "tests/fixtures/env_output_name_native.json").read_text())["cases"]
+    responses = invoke(command, [{"op":"outputName", "name":case["name"]} for case in output_cases])
+    for case, response in zip(output_cases, responses):
+        if response != case["expected"]:
+            raise RuntimeError(f"Native output name validation changed: {response}")
+    counts["output_name"] = len(output_cases)
+    command_cases = json.loads((ROOT / "tests/fixtures/file_commands_native.json").read_text())["cases"]
+    responses = invoke(command, [{"op":"fileCommands", **case["input"]} for case in command_cases])
+    for case, response in zip(command_cases, responses):
+        if response != {"ok":True, "result":case["expected"]}:
+            raise RuntimeError(f"Native file command processing changed: {case['name']}; observed: {response}")
+    counts["file_commands"] = len(command_cases)
     folded = invoke(command, [{"op": "casefold"}])[0]
     if not folded["ok"]:
         raise RuntimeError(f"Unable to export case equivalences: {folded}")
@@ -124,7 +144,8 @@ def main():
     project = ROOT / "tests/compatibility/native-matchers/MatcherProbe.csproj"
     with (output / "build.log").open("w") as log:
         subprocess.run(
-            [str(args.dotnet.resolve()), "build", str(project), "-o", str(build),
+            [str(args.dotnet.resolve()), "build", str(project), "--disable-build-servers",
+             "-p:UseSharedCompilation=false", "-o", str(build),
              f"-p:RunnerBin={runner_bin}", f"-p:BaseIntermediateOutputPath={output / 'obj'}/"],
             stdout=log, stderr=subprocess.STDOUT, check=True,
         )

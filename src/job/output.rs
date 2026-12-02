@@ -381,21 +381,21 @@ impl OutputProcessor {
 
     pub async fn apply_to_job_state(&self, job_state: &mut JobState) {
         for (key, value) in self.env_buf.lock().await.drain(..) {
-            job_state.env.insert(key, value);
+            job_state.set_env(key, value);
         }
         for path in self.path_buf.lock().await.drain(..) {
-            job_state.path_prepends.retain(|previous| previous != &path);
-            job_state.path_prepends.push(path);
+            if let Err(error) = job_state.prepend_path(path) {
+                self.command_failed.store(true, Ordering::Relaxed);
+                self.sender
+                    .error(format!("Unable to update PATH: {error:#}"))
+                    .await;
+            }
         }
         for (key, value) in self.output_buf.lock().await.drain(..) {
-            job_state.outputs.insert(key, value);
+            job_state.set_output(key, value);
         }
         for (key, value) in self.state_buf.lock().await.drain(..) {
-            job_state
-                .action_states
-                .entry(String::new())
-                .or_default()
-                .insert(key, value);
+            job_state.save_action_state("", key, value);
         }
     }
 }

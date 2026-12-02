@@ -54,7 +54,7 @@ jobs:
           CONTAINERS: ${{ inputs.containers }}
           LIVE_SERVICES: ${{ inputs.live_services }}
         run: |
-          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":8,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"suite","value":{"version":9,"comparison_id":os.environ["COMPARISON_ID"],"fixture_sha":os.environ["FIXTURE_SHA"],"containers":os.environ["CONTAINERS"]=="true","live_services":os.environ["LIVE_SERVICES"]=="true"}}))'
       - name: Checkout pinned fixtures
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -1007,3 +1007,127 @@ jobs:
         run: python3 tests/compatibility/summary_probe.py oversize
       - name: Summary processing error remains a successful step
         run: python3 tests/compatibility/summary_probe.py processing
+
+  file-commands:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    timeout-minutes: 10
+    steps:
+      - name: Checkout pinned file fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Prepare command files
+        run: python3 tests/compatibility/environment_file_probe.py prepare
+      - name: Write valid command files
+        id: valid
+        run: python3 tests/compatibility/environment_file_probe.py valid
+      - name: Check values and start stale writer
+        env:
+          FILE_OUTPUT: ${{ steps.valid.outputs.value }}
+        run: python3 tests/compatibility/environment_file_probe.py check-valid
+      - name: Malformed environment file
+        id: env
+        continue-on-error: true
+        run: python3 tests/compatibility/environment_file_probe.py malformed-env
+      - name: Malformed output file
+        id: output
+        continue-on-error: true
+        run: python3 tests/compatibility/environment_file_probe.py malformed-output
+      - name: Malformed state file
+        id: state
+        continue-on-error: true
+        run: python3 tests/compatibility/environment_file_probe.py malformed-state
+      - name: Empty output name
+        id: empty
+        continue-on-error: true
+        run: python3 tests/compatibility/environment_file_probe.py empty-output
+      - name: Block NODE_OPTIONS without failing the step
+        run: python3 tests/compatibility/environment_file_probe.py restricted
+      - name: Empty environment name
+        id: empty_env
+        continue-on-error: ${{ env[''] == '' }}
+        run: python3 tests/compatibility/environment_file_probe.py empty-env
+      - name: Replace an existing empty environment name
+        id: empty_again
+        continue-on-error: ${{ env[''] == 'accepted' }}
+        run: python3 tests/compatibility/environment_file_probe.py empty-env-again
+      - name: Unicode PATH deduplication
+        run: python3 tests/compatibility/environment_file_probe.py unicode-path
+      - name: Node lifecycle command files
+        id: node
+        continue-on-error: true
+        uses: bluegrain-llc/chimera/.github/actions/compat-file-commands@1258340fa34edc7470c6bb21c5c70273442a514c
+        with:
+          marker: standalone
+          malformed: 'true'
+      - name: Composite command files
+        id: nested
+        continue-on-error: true
+        uses: bluegrain-llc/chimera/.github/actions/compat-file-composite@b79fb36d47a9a1210ad0535848a6121828fc56c6
+      - name: Check command results and isolation
+        if: always()
+        env:
+          EXPR_EMPTY: ${{ env[''] }}
+          PUBLIC_CONTEXT: ${{ toJSON(steps) }}
+          FILE_RESULTS: >-
+            {"env":["${{ steps.env.outcome }}","${{ steps.env.conclusion }}"],
+            "output":["${{ steps.output.outcome }}","${{ steps.output.conclusion }}","${{ steps.output.outputs.before }}","${{ steps.output.outputs.after }}"],
+            "state":["${{ steps.state.outcome }}","${{ steps.state.conclusion }}"],
+            "empty":["${{ steps.empty.outcome }}","${{ steps.empty.conclusion }}","${{ steps.empty.outputs.before }}","${{ steps.empty.outputs.after }}"],
+            "node":["${{ steps.node.outcome }}","${{ steps.node.conclusion }}","${{ steps.node.outputs.value }}","${{ steps.node.outputs.pre_only }}"],
+            "nested":["${{ steps.nested.outcome }}","${{ steps.nested.conclusion }}"],
+            "empty_env":["${{ steps.empty_env.outcome }}","${{ steps.empty_env.conclusion }}"],
+            "empty_again":["${{ steps.empty_again.outcome }}","${{ steps.empty_again.conclusion }}"]}
+        run: python3 tests/compatibility/environment_file_probe.py check
+
+  file-command-io:
+    if: ${{ !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [directory, missing]
+    steps:
+      - name: Checkout pinned IO fixtures
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.fixture_sha }}
+          persist-credentials: false
+      - name: Replace or remove command files
+        env:
+          MODE: ${{ matrix.mode }}
+        run: python3 tests/compatibility/environment_file_probe.py "$MODE"
+      - name: Observe IO cleanup
+        if: always()
+        env:
+          MODE: ${{ matrix.mode }}
+        run: |
+          python3 tests/compatibility/environment_file_probe.py cleanup
+          python3 -c 'import json,os; print("CHIMERA_COMPAT_OBSERVATION="+json.dumps({"case":"files-io-cleanup-"+os.environ["MODE"],"value":True}))'
+
+  file-command-container:
+    if: ${{ inputs.containers && !inputs.cancellation_only }}
+    runs-on: ${{ fromJSON(inputs.runner_labels) }}
+    container: ubuntu:24.04
+    steps:
+      - name: Write from Docker action
+        id: docker
+        continue-on-error: true
+        uses: bluegrain-llc/chimera/.github/actions/compat-file-docker@b79fb36d47a9a1210ad0535848a6121828fc56c6
+      - name: Verify container command files
+        env:
+          OUTPUT: ${{ steps.docker.outputs.value }}
+          OUTCOME: ${{ steps.docker.outcome }}
+          CONCLUSION: ${{ steps.docker.conclusion }}
+        run: |
+          test "$DOCKER_FILE_VALUE" = kept
+          test "$OUTPUT" = kept
+          test "$OUTCOME" = failure
+          test "$CONCLUSION" = success
+          for name in GITHUB_ENV GITHUB_PATH GITHUB_OUTPUT GITHUB_STATE GITHUB_STEP_SUMMARY; do
+            eval 'file=$'"$name"
+            test -f "$file" && test ! -s "$file"
+          done
+          echo 'CHIMERA_COMPAT_OBSERVATION={"case":"files-container","value":true}'
