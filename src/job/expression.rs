@@ -22,7 +22,7 @@ pub struct ExprContext<'a> {
     pub env: &'a HashMap<String, String>,
     /// Workflow/job/step env, separate from process-only runtime credentials and paths.
     pub expression_env: Option<HashMap<String, String>>,
-    pub action_inputs: bool,
+    pub action_inputs: Option<HashMap<String, String>>,
     pub secrets: &'a HashMap<String, String>,
     pub step_outputs: &'a HashMap<String, HashMap<String, String>>,
     pub step_outcomes: &'a HashMap<String, StepOutcome>,
@@ -49,7 +49,7 @@ impl<'a> ExprContext<'a> {
         Self {
             env,
             expression_env: Some(job_state.env.clone()),
-            action_inputs: false,
+            action_inputs: None,
             secrets: &job_state.secrets,
             step_outputs: &job_state.step_outputs,
             step_outcomes: &job_state.step_outcomes,
@@ -76,7 +76,20 @@ impl<'a> ExprContext<'a> {
     }
 
     pub fn with_action_inputs(mut self) -> Self {
-        self.action_inputs = true;
+        self.action_inputs = Some(
+            self.env
+                .iter()
+                .filter_map(|(name, value)| {
+                    name.strip_prefix("INPUT_")
+                        .map(|name| (name.to_string(), value.clone()))
+                })
+                .collect(),
+        );
+        self
+    }
+
+    pub fn with_inputs(mut self, values: &HashMap<String, String>) -> Self {
+        self.action_inputs = Some(values.clone());
         self
     }
 

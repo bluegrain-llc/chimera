@@ -193,10 +193,10 @@ impl PartialEq for Value {
     }
 }
 
-pub(crate) fn ordinal_key(value: &str) -> Vec<u16> {
+pub(crate) fn ordinal_key(value: &str) -> Vec<u32> {
     value
         .chars()
-        .flat_map(|ch| {
+        .map(|ch| {
             let mut upper = ch.to_uppercase();
             let first = upper.next().unwrap_or(ch);
             let folded = if upper.next().is_none() && (ch.is_ascii() || !first.is_ascii()) {
@@ -204,8 +204,9 @@ pub(crate) fn ordinal_key(value: &str) -> Vec<u16> {
             } else {
                 ch
             };
-            let mut units = [0; 2];
-            folded.encode_utf16(&mut units).to_vec()
+            // .NET's ICU ordinal comparer orders valid surrogate pairs after BMP
+            // characters, then compares the folded Unicode scalar values.
+            folded as u32
         })
         .collect()
 }

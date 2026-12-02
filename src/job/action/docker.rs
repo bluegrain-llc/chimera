@@ -8,7 +8,6 @@ use bollard::models::{EndpointSettings, HostConfig};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 
-use super::build_action_inputs;
 use super::metadata::ActionMetadata;
 use crate::docker::output::process_docker_output;
 use crate::docker::resources::{JobDockerResources, stop_and_remove};
@@ -94,10 +93,28 @@ pub async fn run_docker_metadata_action(
     let command_policy = CommandPolicy::from_env(&env);
     let expr_ctx =
         ExprContext::new(&env, job_state, false, false).with_env_values(step.environment.as_ref());
-    env.extend(build_action_inputs(metadata, step, &expr_ctx)?);
-    merge_action_env(&mut env, metadata, job_state, step.environment.as_ref())?;
+    let input_values = super::build_action_input_values(metadata, step, &expr_ctx)?;
+    env.extend(input_values.iter().map(|(name, value)| {
+        (
+            format!("INPUT_{}", name.to_uppercase().replace(' ', "_")),
+            value.clone(),
+        )
+    }));
+    merge_action_env(
+        &mut env,
+        metadata,
+        job_state,
+        step.environment.as_ref(),
+        &input_values,
+    )?;
 
-    let resolved_args = resolve_args(&args, &env, job_state, step.environment.as_ref())?;
+    let resolved_args = resolve_args(
+        &args,
+        &env,
+        job_state,
+        step.environment.as_ref(),
+        &input_values,
+    )?;
 
     debug!(
         image,
@@ -172,10 +189,13 @@ fn merge_action_env(
     metadata: &ActionMetadata,
     job_state: &JobState,
     step_env: Option<&HashMap<String, String>>,
+    inputs: &HashMap<String, String>,
 ) -> Result<()> {
     if let Some(action_env) = &metadata.runs.env {
         for (k, v) in action_env {
-            let ctx = ExprContext::new(env, job_state, false, false).with_env_values(step_env);
+            let ctx = ExprContext::new(env, job_state, false, false)
+                .with_env_values(step_env)
+                .with_inputs(inputs);
             let resolved = crate::job::expression::resolve_expression(v, &ctx)
                 .with_context(|| format!("evaluating the action's env '{k}'"))?;
             env.insert(k.clone(), resolved);
@@ -189,8 +209,11 @@ fn resolve_args(
     env: &HashMap<String, String>,
     job_state: &JobState,
     step_env: Option<&HashMap<String, String>>,
+    inputs: &HashMap<String, String>,
 ) -> Result<Vec<String>> {
-    let ctx = ExprContext::new(env, job_state, false, false).with_env_values(step_env);
+    let ctx = ExprContext::new(env, job_state, false, false)
+        .with_env_values(step_env)
+        .with_inputs(inputs);
     args.iter()
         .map(|a| {
             crate::job::expression::resolve_expression(a, &ctx)

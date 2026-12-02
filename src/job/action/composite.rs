@@ -27,7 +27,7 @@ use crate::job::shell::Shell;
 use crate::job::workspace::Workspace;
 use crate::node::NodeRuntimes;
 
-use super::build_action_inputs;
+use super::build_action_input_values;
 
 const MAX_COMPOSITE_DEPTH: u32 = 10;
 
@@ -358,17 +358,9 @@ impl<'a> ActionScope<'a> {
         let env = scope.env(job_state, ctx.workspace);
         let caller = ExprContext::new(&env, job_state, false, false)
             .with_env_values(step.environment.as_ref());
-        let values = build_action_inputs(metadata, step, &caller)?;
-        scope.inputs = step
-            .inputs
-            .keys()
-            .chain(metadata.inputs.keys())
-            .filter_map(|name| {
-                let key = format!("INPUT_{}", name.to_uppercase().replace(' ', "_"));
-                values
-                    .get(&key)
-                    .map(|value| (format!("INPUT_{name}"), value.clone()))
-            })
+        scope.inputs = build_action_input_values(metadata, step, &caller)?
+            .into_iter()
+            .map(|(name, value)| (format!("INPUT_{name}"), value))
             .collect();
         Ok(scope)
     }

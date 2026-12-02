@@ -105,6 +105,12 @@ and type checks; secret values and per-run identities are never printed. Whole
 `github` and `secrets` serialization uses synthetic execution tests; live fixtures
 check their identity and selected metadata without serializing credentials.
 
+The pinned Linux runner bundles .NET 8.0.33. Its ICU ordinal comparer orders
+valid surrogate pairs after BMP characters; this differs from comparing UTF-16
+units without recognizing pairs. Reference source:
+
+https://github.com/dotnet/runtime/blob/v8.0.33/src/libraries/System.Private.CoreLib/src/System/Globalization/OrdinalCasing.Icu.cs
+
 Current fixtures cover declared/renamed outputs and downstream `needs`, mixed
 expression types, collection equality, formatting, whole contexts, file hashing and
 exclusions, lifecycle state and failed posts, environment-file propagation and

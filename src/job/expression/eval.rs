@@ -112,7 +112,7 @@ fn resolve_property(
 ) -> Result<Value, String> {
     let value = walk(&ctx.roots, segments, ctx)?;
     if matches!(value, Value::Null)
-        && (ctx.action_inputs || ctx.expression_env.is_none())
+        && ctx.expression_env.is_none()
         && segments.len() == 2
         && matches!(&segments[0], PropertySegment::Dot(name) if name.eq_ignore_ascii_case("inputs"))
     {

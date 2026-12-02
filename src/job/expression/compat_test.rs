@@ -72,13 +72,13 @@ fn collection_identity_survives_context_and_member_access() {
 }
 
 #[test]
-fn ordinal_case_comparison_and_utf16_order() {
+fn ordinal_case_comparison_and_surrogate_order() {
     for expression in [
         "'Hello' == 'hello'",
         "'Ä' == 'ä'",
         "'σ' == 'ς'",
         "'Z' < 'a' == false",
-        "'𐀀' < ''",
+        "'𐀀' > ''",
     ] {
         assert!(
             parse_and_eval(expression, &empty_ctx())
@@ -346,9 +346,12 @@ fn process_input_variables_do_not_shadow_workflow_inputs_and_empty_actions_are_i
         Value::Bool(true)
     );
     let empty = HashMap::new();
-    ctx.env = &empty;
     assert_eq!(
-        parse_and_eval("toJSON(inputs)", &ctx.with_action_inputs())
+        parse_and_eval("inputs.parent", &ctx.clone().with_inputs(&empty)).unwrap(),
+        Value::Null
+    );
+    assert_eq!(
+        parse_and_eval("toJSON(inputs)", &ctx.with_inputs(&empty))
             .unwrap()
             .to_display(),
         "{}"

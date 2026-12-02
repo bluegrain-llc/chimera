@@ -143,22 +143,19 @@ pub(super) fn snapshot(ctx: &ExprContext<'_>) -> Value {
     }
     insert(&mut entries, "runner", Value::object(runner), true);
 
-    let mut inputs = Vec::new();
-    for (name, value) in ctx
-        .env
-        .iter()
-        .filter(|_| ctx.action_inputs || ctx.expression_env.is_none())
-    {
-        if let Some(name) = name.strip_prefix("INPUT_") {
-            insert(
-                &mut inputs,
-                &name.to_ascii_lowercase(),
-                Value::String(value.clone()),
-                true,
-            );
+    let mut inputs = ctx
+        .action_inputs
+        .as_ref()
+        .map(string_map)
+        .unwrap_or_default();
+    if ctx.action_inputs.is_none() && ctx.expression_env.is_none() {
+        for (name, value) in ctx.env {
+            if let Some(name) = name.strip_prefix("INPUT_") {
+                insert(&mut inputs, name, Value::String(value.clone()), true);
+            }
         }
     }
-    if ctx.action_inputs || !inputs.is_empty() {
+    if ctx.action_inputs.is_some() || !inputs.is_empty() {
         insert(&mut entries, "inputs", Value::object(inputs), true);
     }
 

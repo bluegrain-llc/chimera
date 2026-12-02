@@ -58,30 +58,35 @@ pub fn build_action_inputs(
     step: &Step,
     expr_ctx: &ExprContext,
 ) -> anyhow::Result<HashMap<String, String>> {
-    let mut inputs: HashMap<String, String> = step
-        .inputs
-        .iter()
+    Ok(build_action_input_values(metadata, step, expr_ctx)?
+        .into_iter()
         .map(|(name, value)| {
             (
                 format!("INPUT_{}", name.to_uppercase().replace(' ', "_")),
-                value.clone(),
+                value,
             )
         })
-        .collect();
+        .collect())
+}
+
+pub(super) fn build_action_input_values(
+    metadata: &ActionMetadata,
+    step: &Step,
+    expr_ctx: &ExprContext,
+) -> anyhow::Result<HashMap<String, String>> {
+    let mut inputs = step.inputs.clone();
     for (name, input_def) in &metadata.inputs {
-        let upper_name = format!("INPUT_{}", name.to_uppercase().replace(' ', "_"));
-        if let Some(value) = step.inputs.get(name).or_else(|| {
-            step.inputs
-                .iter()
-                .find(|(key, _)| key.eq_ignore_ascii_case(name))
-                .map(|(_, value)| value)
-        }) {
-            inputs.insert(upper_name, value.clone());
-        } else if let Some(default) = &input_def.default {
-            let resolved = crate::job::expression::resolve_template(default, expr_ctx)
-                .with_context(|| format!("evaluating the default of input '{name}'"))?;
-            inputs.insert(upper_name, resolved);
+        if inputs.keys().any(|key| key.eq_ignore_ascii_case(name)) {
+            continue;
         }
+        let resolved = input_def
+            .default
+            .as_deref()
+            .map(|value| crate::job::expression::resolve_template(value, expr_ctx))
+            .transpose()
+            .with_context(|| format!("evaluating the default of input '{name}'"))?
+            .unwrap_or_default();
+        inputs.insert(name.clone(), resolved);
     }
     Ok(inputs)
 }

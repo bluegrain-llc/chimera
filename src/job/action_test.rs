@@ -95,5 +95,5 @@ fn action_inputs_take_the_evaluated_with_verbatim_and_evaluate_defaults() {
 
     assert_eq!(inputs["INPUT_VALUE"], "${{ secrets.MY_SECRET }}");
     assert_eq!(inputs["INPUT_TARGET"], "dist/out");
-    assert!(!inputs.contains_key("INPUT_UNSET"));
+    assert_eq!(inputs["INPUT_UNSET"], "");
 }

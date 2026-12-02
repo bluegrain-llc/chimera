@@ -157,3 +157,54 @@ runs:
         JobConclusion::Succeeded
     );
 }
+
+#[tokio::test]
+async fn nested_action_inputs_use_the_parent_scope_and_include_empty_declared_inputs() {
+    let env = TestEnv::setup().await;
+    for name in ["outer", "inner"] {
+        std::fs::create_dir_all(env.workspace.workspace_dir().join(name)).unwrap();
+    }
+    std::fs::write(
+        env.workspace.workspace_dir().join("outer/action.yml"),
+        r#"name: outer
+inputs:
+  value:
+    default: parent
+runs:
+  using: composite
+  steps:
+    - uses: ./inner
+      with:
+        copied: ${{ inputs.value }}
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        env.workspace.workspace_dir().join("inner/action.yml"),
+        r#"name: inner
+inputs:
+  copied: {}
+  empty: {}
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        python3 - <<'PYTHON'
+        import json
+        inputs=json.loads(r"""${{ toJSON(inputs) }}""")
+        assert inputs=={'copied':'parent','empty':''},inputs
+        PYTHON
+"#,
+    )
+    .unwrap();
+    let manifest = manifest_with_steps_and_context(
+        vec![local_action_step("scope", "./outer")],
+        &env.mock_server.uri(),
+        json!({"inputs":{"value":"workflow"}}),
+    );
+    assert_eq!(
+        env.run(&manifest).await.unwrap().0,
+        JobConclusion::Succeeded
+    );
+}

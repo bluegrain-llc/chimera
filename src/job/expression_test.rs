@@ -23,7 +23,7 @@ pub(super) fn empty_ctx() -> ExprContext<'static> {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     }
 }
 
@@ -48,7 +48,7 @@ pub(super) fn ctx_with_env(env: &HashMap<String, String>) -> ExprContext<'_> {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     }
 }
 
@@ -543,7 +543,7 @@ fn secrets_lookup() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -584,7 +584,7 @@ fn steps_output_lookup() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -628,7 +628,7 @@ fn steps_outcome_success() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -669,7 +669,7 @@ fn steps_outcome_with_continue_on_error() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -720,7 +720,7 @@ fn needs_output_lookup() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -756,7 +756,7 @@ fn needs_condition_check() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert!(evaluate_condition(Some("needs.build.result == 'success'"), &ctx,).unwrap());
@@ -1191,7 +1191,7 @@ pub(super) fn ctx_with_json(data: &serde_json::Value) -> ExprContext<'_> {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     }
 }
 
@@ -1332,7 +1332,7 @@ fn bracket_notation_steps() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert_eq!(
@@ -1671,7 +1671,7 @@ fn workflow_pattern_condition_with_wildcard() {
         action_status: None,
         workspace_path: None,
         expression_env: None,
-        action_inputs: false,
+        action_inputs: None,
     };
 
     assert!(
